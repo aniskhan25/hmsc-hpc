@@ -184,13 +184,23 @@ The full 72-context, 200-epoch run is real compute and belongs on LUMI, not
 a laptop — `examples/run_nis_hmsc_v0_1_production_training.py` now takes
 `--n-contexts`/`--epochs`/`--min-eligible-contexts` overrides so local runs
 stay at smoke scale while LUMI gets the full frozen defaults, submitted via
-`docs/lumi_nis_hmsc_v0_1_production_training_sbatch.sh` (not yet run — this
-is the next actual authorization/submission step, and requires LUMI access
-this environment does not have).
+`docs/lumi_nis_hmsc_v0_1_production_training_sbatch.sh`.
 
-Not yet done: opening any seed in the `812M`-`813M` ledger, and scoring the
-fixed-validation/reserved-evaluation gates against a real production
-checkpoint.
+Run for real on LUMI (job `20575991`, 2026-08-02, `dev-g`, 1 GPU, `00:43:42`
+elapsed): the job completed cleanly but only 19 of the required 60+ contexts
+were eligible — every `moderate`/`strong` covariate-shift cell failed its
+R-hat/ESS bar on all 8 contexts, while `none`-shift cells passed almost
+completely. Training correctly closed before ever fitting the flow (no
+checkpoint exists from this run). Full breakdown and diagnosis (a likely
+Albert-Chib slow-mixing effect under strong covariate separation, not a
+representation/architecture problem):
+`docs/neural_hmsc_importance_sampling_v0_1_production_training_811m_2026-08-02.md`.
+A fix (longer/heavier teacher MCMC for the harder cells, and/or revising the
+`moderate`/`strong` covariate-shift values) has not been chosen or run.
+
+Not yet done: fixing the teacher-MCMC eligibility shortfall, opening any
+seed in the `812M`-`813M` ledger, and scoring the fixed-validation/reserved-
+evaluation gates against a real production checkpoint.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
