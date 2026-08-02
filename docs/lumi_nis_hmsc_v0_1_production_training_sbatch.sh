@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=02:00:00
+#SBATCH --time=03:30:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -26,6 +26,14 @@
 # workload this small and this sequential. It hit the 3-hour wall-clock
 # limit after only ~21/72 contexts. The flow-training phase (a small
 # DeepSets + 4-step MAF) is not large enough to need a GPU either.
+#
+# Time budget: the first full CPU-partition run (job 20593465) got all
+# 72/72 contexts eligible -- the recalibrated MCMC settings work -- but
+# MCMC alone took ~102 minutes (node-to-node variance; ~59-73s/context
+# rather than the ~57s first measured) and training only reached 120/200
+# epochs (loss still healthily decreasing, 415->193) before the 2-hour
+# limit. 3h30m gives real margin over the observed ~102min MCMC + ~30min
+# full training.
 
 set -euo pipefail
 
