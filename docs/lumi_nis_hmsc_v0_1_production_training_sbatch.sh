@@ -113,7 +113,7 @@ checks = {
     "stage": report["stage"] == "production_training",
     "full_scale": report["is_full_scale"] is True,
     "n_contexts": report["n_contexts"] == 72,
-    "teacher_mcmc_thin": report["teacher_mcmc"]["thin"] == 4,
+    "teacher_mcmc_thin": report["teacher_mcmc"]["thin"] == 80,
     "teacher_mcmc_chains": report["teacher_mcmc"]["chains"] == 4,
     "eligibility_bar_rhat": report["eligibility_bar"]["max_split_rhat"] == 1.05,
     "eligibility_bar_ess": report["eligibility_bar"]["min_bulk_ess"] == 200.0,

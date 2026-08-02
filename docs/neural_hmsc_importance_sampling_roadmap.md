@@ -198,9 +198,24 @@ representation/architecture problem):
 A fix (longer/heavier teacher MCMC for the harder cells, and/or revising the
 `moderate`/`strong` covariate-shift values) has not been chosen or run.
 
-Not yet done: fixing the teacher-MCMC eligibility shortfall, opening any
-seed in the `812M`-`813M` ledger, and scoring the fixed-validation/reserved-
-evaluation gates against a real production checkpoint.
+**Fixed and complete (2026-08-03).** Recalibrated teacher MCMC
+(`transient=40000, thin=80`, escalated empirically on the single worst
+context from job `20575991` until it cleared the eligibility bar) plus two
+infrastructure fixes found along the way — an OOM from re-encoding context
+once per teacher draw instead of once per context, and a GPU-vs-CPU
+8.5x slowdown for this small sequential sampler — got production training to
+complete for real on LUMI (job `20596865`, `small` CPU partition,
+`02:12:12` elapsed): **72 of 72 contexts eligible**, full 200-epoch training
+completed with loss decreasing `419.65` -> `185.55`, checkpoint hash-verified
+on disk. Full record:
+`docs/neural_hmsc_importance_sampling_v0_1_production_training_complete_2026-08-03.md`.
+This is a trained checkpoint only — it has not yet passed (or been scored
+against) the fixed-validation ESS/Pareto-`k̂`/posterior-parity/efficiency
+gates.
+
+Not yet done: opening any seed in the `812M`-`813M` ledger, and scoring the
+fixed-validation/reserved-evaluation gates against this production
+checkpoint.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
