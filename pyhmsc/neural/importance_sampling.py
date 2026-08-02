@@ -204,6 +204,60 @@ class FixedEffectFlowProposal(tf.keras.Model):
         flat_log_prob = base_log_prob - log_det
         return tf.reduce_sum(tf.reshape(flat_log_prob, [batch, n_species]), axis=-1)
 
+    def encode_context(self, X: tf.Tensor, Y: tf.Tensor) -> tf.Tensor:
+        """Encode one dataset's context once, for reuse across many draws.
+
+        ``X``, ``Y`` must carry a single leading batch element (shape
+        ``[1, n_sites, ...]``). Returns the per-species context shaped
+        ``[n_species, 2 * hidden_units]``.
+
+        Training on many teacher draws per context must not re-run the
+        encoder once per draw (2000 teacher draws re-encoding an identical
+        ``(X, Y)`` 2000 times is pure waste, and was the direct cause of an
+        out-of-memory failure during the first production-training attempt
+        on this milestone). Compute the context once per context per
+        training step with this method, then evaluate many draws under it
+        with :meth:`log_prob_from_context`.
+        """
+        context = self.encoder(X, Y)
+        return tf.squeeze(context, axis=0)
+
+    def log_prob_from_context(self, beta: tf.Tensor, context: tf.Tensor) -> tf.Tensor:
+        """Evaluate the flow's log-density at ``beta`` under a shared, precomputed context.
+
+        Parameters
+        ----------
+        beta:
+            Tensor shaped ``[batch, n_covariates, n_species]`` — many draws
+            under the *same* dataset context (e.g. many teacher draws for one
+            training context).
+        context:
+            The output of :meth:`encode_context` for that dataset, shaped
+            ``[n_species, 2 * hidden_units]``.
+
+        Returns
+        -------
+        Log-density summed over species, shaped ``[batch]``.
+        """
+        batch = tf.shape(beta)[0]
+        n_species = tf.shape(context)[0]
+        context_dim = context.shape[-1]
+        flat_context = tf.reshape(
+            tf.tile(context[None, :, :], [batch, 1, 1]), [batch * n_species, context_dim]
+        )
+        flat_beta = tf.reshape(
+            tf.transpose(beta, [0, 2, 1]), [batch * n_species, self.n_covariates]
+        )
+        base = self._base_distribution(batch * n_species)
+        conditional_kwargs = self._conditional_kwargs(flat_context)
+        base_point = self.flow_bijector.inverse(flat_beta, **conditional_kwargs)
+        base_log_prob = base.log_prob(base_point)
+        log_det = self.flow_bijector.forward_log_det_jacobian(
+            base_point, event_ndims=1, **conditional_kwargs
+        )
+        flat_log_prob = base_log_prob - log_det
+        return tf.reduce_sum(tf.reshape(flat_log_prob, [batch, n_species]), axis=-1)
+
 
 def self_normalized_importance_weights(
     log_target: tf.Tensor, log_proposal: tf.Tensor

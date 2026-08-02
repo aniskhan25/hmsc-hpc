@@ -89,6 +89,33 @@ def test_flow_log_prob_is_consistent_inverse_of_sample():
     assert log_prob != base_log_prob_only
 
 
+def test_log_prob_from_context_matches_log_prob_but_avoids_reencoding():
+    """`encode_context`/`log_prob_from_context` must exactly match the
+    direct `log_prob` path. Training must call the encoder once per context
+    per step, not once per teacher draw -- re-encoding an identical (X, Y)
+    thousands of times per context was the direct cause of an out-of-memory
+    failure during the first production-training attempt on this milestone."""
+    tf.random.set_seed(5)
+    proposal = FixedEffectFlowProposal(
+        n_covariates=3, hidden_units=16, made_hidden_units=(16, 16)
+    )
+    X = tf.random.normal([1, 10, 3])
+    Y = tf.cast(tf.random.uniform([1, 10, 4]) < 0.5, tf.float32)
+    beta = proposal.sample(X, Y, seed=3)
+    beta_batch = tf.tile(beta, [5, 1, 1])
+
+    log_prob_direct = proposal.log_prob(
+        beta_batch, tf.tile(X, [5, 1, 1]), tf.tile(Y, [5, 1, 1])
+    )
+    context = proposal.encode_context(X, Y)
+    assert context.shape == (4, 32)
+    log_prob_fast = proposal.log_prob_from_context(beta_batch, context)
+
+    np.testing.assert_allclose(
+        log_prob_direct.numpy(), log_prob_fast.numpy(), atol=1e-5
+    )
+
+
 def test_ess_is_full_when_proposal_matches_target():
     rng = np.random.default_rng(11)
     log_density = rng.normal(size=4000)

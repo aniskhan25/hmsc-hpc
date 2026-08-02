@@ -166,11 +166,31 @@ fixed, for the first time, concrete `covariate_mean`/`covariate_scale`/
 prevalence tier, which the preregistration named as knobs but had not
 enumerated (see that report for the exact values).
 
-Not yet done, and blocked pending a separate authorization per the
-preregistration's stop rules: generating the 72-context production-training
-corpus, opening any seed in the `811M`-`813M` ledger, training the flow
-against Python-MCMC teacher draws for real, and scoring the fixed-
-validation/reserved-evaluation gates.
+Production training (`811M`) was then attempted locally and hit a real bug:
+the first training-loop implementation re-ran the DeepSets encoder once per
+teacher draw (thousands of redundant identical forward passes per context)
+and was killed by the OS OOM killer on a 12-context batch. Fixed in
+`pyhmsc/neural/importance_sampling.py` by adding
+`FixedEffectFlowProposal.encode_context`/`log_prob_from_context`, which
+encode each context once per training step and reuse that context across a
+bounded subsample of its pooled teacher draws — proven numerically identical
+to the original (unbatched) path in
+`tests/test_neural_hmsc_importance_sampling_flow.py::test_log_prob_from_context_matches_log_prob_but_avoids_reencoding`.
+A small local smoke run (3 contexts, 3 epochs, `--min-eligible-contexts 1`)
+confirmed the fix is memory-safe and mechanically correct: 2/3 contexts
+eligible, loss decreasing monotonically, clean exit.
+
+The full 72-context, 200-epoch run is real compute and belongs on LUMI, not
+a laptop — `examples/run_nis_hmsc_v0_1_production_training.py` now takes
+`--n-contexts`/`--epochs`/`--min-eligible-contexts` overrides so local runs
+stay at smoke scale while LUMI gets the full frozen defaults, submitted via
+`docs/lumi_nis_hmsc_v0_1_production_training_sbatch.sh` (not yet run — this
+is the next actual authorization/submission step, and requires LUMI access
+this environment does not have).
+
+Not yet done: opening any seed in the `812M`-`813M` ledger, and scoring the
+fixed-validation/reserved-evaluation gates against a real production
+checkpoint.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
