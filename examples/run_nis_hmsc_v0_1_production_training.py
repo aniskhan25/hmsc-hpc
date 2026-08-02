@@ -37,12 +37,14 @@ that script's docstring for the same pattern):
    default minimum of 60 eligible contexts, and reports a training-closing
    decision rather than a qualified result if that bar is not met.
 
-Teacher MCMC settings (500 retained draws/chain via thin=4, transient=1000,
-4 chains) were empirically checked on one context before committing to the
-full corpus: max split R-hat 1.016, min bulk ESS 419 -- comfortably inside
-the frozen eligibility bar. At that setting, one context's MCMC took ~24s
-wall-clock on a laptop CPU; 72 contexts is real time regardless of hardware,
-which is exactly why this belongs on LUMI, not local.
+Teacher MCMC settings (500 retained draws/chain via thin=80, transient=40000,
+4 chains) were recalibrated after the first full production run (see the
+`TEACHER_TRANSIENT`/`TEACHER_THIN` comment below) by escalating on the
+single worst-conditioned context from that run until it cleared the
+eligibility bar: ~59s wall-clock on a laptop CPU at this setting, vs ~20s at
+the original (insufficient) setting -- per-sweep cost is cheap, fixed
+TF/graph overhead dominates. 72 contexts is still real time regardless of
+hardware, which is exactly why this belongs on LUMI, not local.
 """
 
 from __future__ import annotations
@@ -93,8 +95,23 @@ PRODUCTION_TEACHER_SEEDS = list(
 )
 
 TEACHER_SAMPLES = 500
-TEACHER_TRANSIENT = 1000
-TEACHER_THIN = 4
+# transient=1000, thin=4 (checked only on one easy none-shift context) was
+# not representative of the full factorial: the first full production run
+# (LUMI job 20575991, 2026-08-02) got only 19/72 eligible contexts -- every
+# moderate/strong covariate-shift cell failed on all 8 contexts (max R-hat up
+# to 1.865), traced to partial data separation under strong covariate shift
+# (up to 23% of species per context all-0 or all-1). Recalibrated by
+# escalating transient/thin on the single worst-conditioned context
+# (context_seed 811000065, strong/common, originally max R-hat 1.865, min
+# ESS 19.1): transient=15000/thin=30 got moderate cells passing but strong
+# cells still short (R-hat 1.068, ESS 97.5); transient=40000/thin=80 cleared
+# even that worst context (R-hat 1.020, ESS 325.0) at ~59s wall-clock (vs
+# ~20s at the original setting) -- per-sweep cost is cheap; the fixed ~20s
+# TF/graph overhead dominates at this scale, not sweep count. See
+# docs/neural_hmsc_importance_sampling_v0_1_production_training_811m_2026-08-02.md
+# for the full diagnosis.
+TEACHER_TRANSIENT = 40000
+TEACHER_THIN = 80
 TEACHER_CHAINS = 4
 RHAT_MAX = 1.05
 ESS_MIN = 200.0

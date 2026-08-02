@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task=7
 #SBATCH --gpus-per-node=1
 #SBATCH --mem=60G
-#SBATCH --time=02:00:00
+#SBATCH --time=03:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
