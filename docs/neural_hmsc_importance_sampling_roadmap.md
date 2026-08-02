@@ -133,8 +133,8 @@ table against both exact MCMC and the already-qualified
 correction repairs v0.1's known interval-overlap problem (measured at `0.1648`
 against a target of `≥0.80`).
 
-Status: **ordinary-fixture implementation in progress; no seed opened.**
-Built so far, all on non-ledger fixtures below one million, matching the
+Status: **disposable gate passed (2026-08-02); production training not
+authorized.** Built on non-ledger fixtures below one million, matching the
 "Ordinary-Fixture Requirements Before Any Seed Opens" pattern established by
 the neural-transport preregistration:
 
@@ -153,11 +153,24 @@ the neural-transport preregistration:
   distinguishes a matched proposal from a badly mismatched one rather than
   always passing.
 
+Then, under a separate authorization, the disposable gate opened the sealed
+`810M` block and ran for real: `examples/run_nis_hmsc_v0_1_disposable_gate.py`
+generated the 9-cell disposable corpus, ran native-Gibbs teacher chains on
+each cell, took one training step of the flow against pooled teacher draws,
+and roundtripped a checkpoint. Result:
+`docs/neural_hmsc_importance_sampling_v0_1_disposable_gate_2026-08-02.md`,
+decision `disposable_gate_operational_pass` — all finite, no model or
+threshold selected, per the gate's own operational-only scope. This also
+fixed, for the first time, concrete `covariate_mean`/`covariate_scale`/
+`intercept_mean` values for the "moderate" covariate-shift tier and every
+prevalence tier, which the preregistration named as knobs but had not
+enumerated (see that report for the exact values).
+
 Not yet done, and blocked pending a separate authorization per the
-preregistration's stop rules: generating the simulated training/validation
-corpus, opening any seed in the `810M`-`813M` ledger, training the flow
-against Python-MCMC teacher draws, and scoring the disposable/fixed-
-validation/reserved-evaluation gates for real.
+preregistration's stop rules: generating the 72-context production-training
+corpus, opening any seed in the `811M`-`813M` ledger, training the flow
+against Python-MCMC teacher draws for real, and scoring the fixed-
+validation/reserved-evaluation gates.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
