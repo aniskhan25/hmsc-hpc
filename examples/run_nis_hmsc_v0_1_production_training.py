@@ -277,7 +277,8 @@ def main() -> None:
         print(
             f"[{index + 1}/{args.n_contexts}] context {context['context_seed']} "
             f"({context['cell']}): finite={finite} eligible={eligibility['eligible']} "
-            f"max_rhat={eligibility['max_split_rhat']} min_ess={eligibility['min_bulk_ess']}"
+            f"max_rhat={eligibility['max_split_rhat']} min_ess={eligibility['min_bulk_ess']}",
+            flush=True,
         )
         if eligibility["eligible"]:
             eligible_contexts.append({**context, "teacher_draws": draws})
@@ -285,11 +286,19 @@ def main() -> None:
     report["mcmc_wall_clock_seconds"] = time.time() - t_mcmc_start
     report["n_eligible_contexts"] = len(eligible_contexts)
 
+    # Written now, before training starts, so the eligibility breakdown is
+    # not lost if training is later killed by a wall-clock timeout -- a
+    # previous run (LUMI job 20587723) completed all 72 contexts' MCMC but
+    # timed out during training, and stdout buffering (fixed below) meant
+    # even the eligibility counts were never flushed to the log.
+    args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(f"wrote interim (pre-training) report to {args.report}", flush=True)
+
     if len(eligible_contexts) < args.min_eligible_contexts:
         report["decision"] = "production_training_closed_insufficient_eligible_contexts"
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         print(json.dumps(report, indent=2, sort_keys=True))
-        print(f"\nwrote {args.report}")
+        print(f"\nwrote {args.report}", flush=True)
         return
 
     rng = np.random.default_rng(SHUFFLE_SEED)
@@ -312,6 +321,27 @@ def main() -> None:
     )
     optimizer = tf.keras.optimizers.Adam(learning_rate=INITIAL_LR, clipnorm=GRAD_CLIP_NORM)
 
+    # Compiled, not eager: an eager per-context Python loop measured ~3.3s per
+    # 12-context batch locally, versus ~0.77s compiled (4.3x) -- the
+    # difference between the training phase finishing in ~13 minutes versus
+    # not finishing at all. A previous run (LUMI job 20587723) completed all
+    # 72 contexts' MCMC (~69 minutes) but still hit the 2-hour wall-clock
+    # limit during training. Batch size is fixed at `args.batch_contexts`
+    # (the last, possibly-smaller batch of an epoch triggers one additional
+    # retrace, not a retrace every step).
+    @tf.function
+    def train_step(Xs, Ys, subsamples):
+        with tf.GradientTape() as tape:
+            losses = []
+            for X, Y, subsample in zip(Xs, Ys, subsamples):
+                context_vector = proposal.encode_context(X, Y)
+                log_prob = proposal.log_prob_from_context(subsample, context_vector)
+                losses.append(-tf.reduce_mean(log_prob))
+            loss = tf.reduce_mean(tf.stack(losses))
+        grads = tape.gradient(loss, proposal.trainable_variables)
+        optimizer.apply_gradients(zip(grads, proposal.trainable_variables))
+        return loss
+
     n_eligible = len(eligible_contexts)
     batches_per_epoch = max(1, -(-n_eligible // args.batch_contexts))  # ceil division
     total_steps = args.epochs * batches_per_epoch
@@ -325,22 +355,21 @@ def main() -> None:
         for batch_start in range(0, n_eligible, args.batch_contexts):
             batch_indices = order[batch_start : batch_start + args.batch_contexts]
             optimizer.learning_rate.assign(_cosine_lr(step, total_steps))
-            with tf.GradientTape() as tape:
-                batch_losses = []
-                for idx in batch_indices:
-                    context = eligible_contexts[idx]
-                    context_vector = proposal.encode_context(
-                        context["X_tensor"], context["Y_tensor"]
-                    )
-                    n_pooled = context["n_pooled"]
-                    n_draw = min(args.draws_per_step, n_pooled)
-                    draw_indices = rng.choice(n_pooled, size=n_draw, replace=False)
-                    subsample = tf.gather(context["pooled_draws"], draw_indices)
-                    log_prob = proposal.log_prob_from_context(subsample, context_vector)
-                    batch_losses.append(-tf.reduce_mean(log_prob))
-                loss = tf.reduce_mean(tf.stack(batch_losses))
-            grads = tape.gradient(loss, proposal.trainable_variables)
-            optimizer.apply_gradients(zip(grads, proposal.trainable_variables))
+            batch_contexts = [eligible_contexts[idx] for idx in batch_indices]
+            batch_Xs = [c["X_tensor"] for c in batch_contexts]
+            batch_Ys = [c["Y_tensor"] for c in batch_contexts]
+            batch_subsamples = [
+                tf.gather(
+                    c["pooled_draws"],
+                    rng.choice(
+                        c["n_pooled"],
+                        size=min(args.draws_per_step, c["n_pooled"]),
+                        replace=False,
+                    ),
+                )
+                for c in batch_contexts
+            ]
+            loss = train_step(batch_Xs, batch_Ys, batch_subsamples)
             epoch_losses.append(float(loss))
             step += 1
         mean_epoch_loss = float(np.mean(epoch_losses))
@@ -348,7 +377,8 @@ def main() -> None:
         if epoch % 20 == 0 or epoch == args.epochs - 1:
             print(
                 f"epoch {epoch}: loss={mean_epoch_loss:.4f} "
-                f"lr={float(optimizer.learning_rate.numpy()):.2e}"
+                f"lr={float(optimizer.learning_rate.numpy()):.2e}",
+                flush=True,
             )
 
     report["training"] = {
@@ -391,8 +421,8 @@ def main() -> None:
     )
 
     args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    print(json.dumps(report, indent=2, sort_keys=True))
-    print(f"\nwrote {args.report}")
+    print(json.dumps(report, indent=2, sort_keys=True), flush=True)
+    print(f"\nwrote {args.report}", flush=True)
 
 
 if __name__ == "__main__":

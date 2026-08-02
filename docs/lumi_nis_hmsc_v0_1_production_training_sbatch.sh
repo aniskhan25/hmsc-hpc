@@ -57,6 +57,10 @@ module load tensorflow/2.16
 source "${VENV}/bin/activate"
 cd "${REPO_DIR}"
 export PYTHONPATH="${REPO_DIR}:${PYTHONPATH:-}"
+# A previous run's own stdout (the eligibility breakdown, epoch losses, and
+# final report) was lost entirely when a timeout killed the process before
+# Python's default block-buffered stdout ever flushed to the log file.
+export PYTHONUNBUFFERED=1
 export SINGULARITYENV_PYTHONPATH="${PYTHONPATH}"
 export APPTAINERENV_PYTHONPATH="${PYTHONPATH}"
 export MPLCONFIGDIR="${RUN_ROOT}.mpl"
