@@ -1,12 +1,11 @@
 #!/bin/bash -l
 #SBATCH --job-name=nis-hmsc-v0-1-prod-train
 #SBATCH --account=project_462000131
-#SBATCH --partition=dev-g
+#SBATCH --partition=small
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=7
-#SBATCH --gpus-per-node=1
-#SBATCH --mem=60G
-#SBATCH --time=03:00:00
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=32G
+#SBATCH --time=02:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -18,6 +17,15 @@
 # full frozen scale (72 contexts, 200 epochs), which belongs on LUMI, not a
 # laptop -- an earlier local attempt at this scale was killed by the OOM
 # killer before the encoder-reuse/draw-subsampling fix landed.
+#
+# CPU partition, not GPU: the classical Gibbs teacher sampler is a
+# sequential loop of many small (40-site x 75-species) TensorFlow ops. A
+# first attempt on dev-g (1x MI250X) took ~500s/context -- ~8.5x slower than
+# the ~59s/context measured on a laptop CPU for the identical settings,
+# consistent with GPU kernel-launch/dispatch overhead dominating for a
+# workload this small and this sequential. It hit the 3-hour wall-clock
+# limit after only ~21/72 contexts. The flow-training phase (a small
+# DeepSets + 4-step MAF) is not large enough to need a GPU either.
 
 set -euo pipefail
 
