@@ -213,9 +213,22 @@ This is a trained checkpoint only — it has not yet passed (or been scored
 against) the fixed-validation ESS/Pareto-`k̂`/posterior-parity/efficiency
 gates.
 
-Not yet done: opening any seed in the `812M`-`813M` ledger, and scoring the
-fixed-validation/reserved-evaluation gates against this production
-checkpoint.
+Fixed Validation is implemented: `examples/run_nis_hmsc_v0_1_fixed_validation.py`
+plus `docs/lumi_nis_hmsc_v0_1_fixed_validation_sbatch.sh`, scoring all eight
+gates (ESS ratio, Pareto-`k̂`, posterior-mean correlation, truth RMSE ratio,
+SBC coverage, interval overlap, held-out Brier/log-loss, efficiency) against
+`native_gibbs` on 27 fresh contexts. Two more preregistration gaps were
+filled transparently, same pattern as before: "held-out" is scored on these
+27 contexts themselves (never seen during training), not a within-context
+site split; "interval overlap" uses the Jaccard intersection/union formula.
+Fixing a real bug found first: `FixedEffectFlowProposal.sample()`'s base
+distribution never received an explicit `sample_shape`, so repeated
+"independent" draws under one context were numerically identical (caught by
+a sanity check before this script was built on it, not in anything already
+run — production training never called `.sample()`). Local mechanics
+smoke-tested end-to-end against a throwaway checkpoint (correctly failed
+every gate, as expected for an undertrained flow). Not yet run for real: no
+seed from `812M`-`813M` has been opened.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
