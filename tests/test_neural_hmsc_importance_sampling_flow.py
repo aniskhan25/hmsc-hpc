@@ -116,6 +116,30 @@ def test_log_prob_from_context_matches_log_prob_but_avoids_reencoding():
     )
 
 
+def test_sample_from_context_draws_are_actually_independent():
+    """`_base_distribution().sample(seed=...)` without an explicit
+    `sample_shape` silently returned a single base point broadcast across
+    the whole batch, so every "independent" draw under a shared context was
+    numerically identical (variance ~1e-6) -- caught only because fixed
+    validation needs many genuinely independent draws per context and this
+    was checked before building on top of it. Guards against the same bug
+    recurring in `sample`/`sample_from_context`."""
+    tf.random.set_seed(9)
+    proposal = FixedEffectFlowProposal(
+        n_covariates=3, hidden_units=16, made_hidden_units=(16, 16)
+    )
+    X = tf.random.normal([1, 10, 3])
+    Y = tf.cast(tf.random.uniform([1, 10, 4]) < 0.5, tf.float32)
+
+    context = proposal.encode_context(X, Y)
+    samples = proposal.sample_from_context(context, n_draws=500, seed=3)
+    log_prob = proposal.log_prob_from_context(samples, context)
+
+    assert bool(tf.reduce_all(tf.math.is_finite(log_prob)))
+    assert float(tf.math.reduce_std(log_prob)) > 0.1
+    assert float(tf.math.reduce_std(samples)) > 0.1
+
+
 def test_ess_is_full_when_proposal_matches_target():
     rng = np.random.default_rng(11)
     log_density = rng.normal(size=4000)

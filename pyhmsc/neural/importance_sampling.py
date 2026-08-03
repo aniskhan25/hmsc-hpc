@@ -148,7 +148,7 @@ class FixedEffectFlowProposal(tf.keras.Model):
     def _conditional_kwargs(self, flat_context: tf.Tensor) -> dict:
         return {name: {"conditional_input": flat_context} for name in self._maf_names}
 
-    def _base_distribution(self, batch_size: tf.Tensor) -> tfd.Distribution:
+    def _base_distribution(self) -> tfd.Distribution:
         return tfd.Sample(
             tfd.Normal(loc=tf.zeros([], dtype=tf.float32), scale=1.0),
             sample_shape=[self.n_covariates],
@@ -170,8 +170,8 @@ class FixedEffectFlowProposal(tf.keras.Model):
         before species).
         """
         flat_context, batch, n_species = self._flat_context(X, Y)
-        base = self._base_distribution(batch * n_species)
-        base_point = base.sample(seed=seed)
+        base = self._base_distribution()
+        base_point = base.sample(sample_shape=[batch * n_species], seed=seed)
         flat_beta = self.flow_bijector.forward(
             base_point, **self._conditional_kwargs(flat_context)
         )
@@ -194,7 +194,7 @@ class FixedEffectFlowProposal(tf.keras.Model):
         flat_beta = tf.reshape(
             tf.transpose(beta, [0, 2, 1]), [batch * n_species, self.n_covariates]
         )
-        base = self._base_distribution(batch * n_species)
+        base = self._base_distribution()
         conditional_kwargs = self._conditional_kwargs(flat_context)
         base_point = self.flow_bijector.inverse(flat_beta, **conditional_kwargs)
         base_log_prob = base.log_prob(base_point)
@@ -248,7 +248,7 @@ class FixedEffectFlowProposal(tf.keras.Model):
         flat_beta = tf.reshape(
             tf.transpose(beta, [0, 2, 1]), [batch * n_species, self.n_covariates]
         )
-        base = self._base_distribution(batch * n_species)
+        base = self._base_distribution()
         conditional_kwargs = self._conditional_kwargs(flat_context)
         base_point = self.flow_bijector.inverse(flat_beta, **conditional_kwargs)
         base_log_prob = base.log_prob(base_point)
@@ -257,6 +257,32 @@ class FixedEffectFlowProposal(tf.keras.Model):
         )
         flat_log_prob = base_log_prob - log_det
         return tf.reduce_sum(tf.reshape(flat_log_prob, [batch, n_species]), axis=-1)
+
+    def sample_from_context(
+        self, context: tf.Tensor, n_draws: int, seed: int | None = None
+    ) -> tf.Tensor:
+        """Draw many proposal samples under a shared, precomputed context.
+
+        The inference-time counterpart to :meth:`log_prob_from_context`'s
+        efficiency principle: fixed validation needs many independent draws
+        per context to compute SNIS diagnostics, not one encoder call per
+        draw. Only the (small) context is tiled, not the raw ``(X, Y)``.
+
+        Returns a tensor shaped ``[n_draws, n_covariates, n_species]``.
+        """
+        n_species = tf.shape(context)[0]
+        context_dim = context.shape[-1]
+        flat_context = tf.reshape(
+            tf.tile(context[None, :, :], [n_draws, 1, 1]),
+            [n_draws * n_species, context_dim],
+        )
+        base = self._base_distribution()
+        base_point = base.sample(sample_shape=[n_draws * n_species], seed=seed)
+        flat_beta = self.flow_bijector.forward(
+            base_point, **self._conditional_kwargs(flat_context)
+        )
+        beta = tf.reshape(flat_beta, [n_draws, n_species, self.n_covariates])
+        return tf.transpose(beta, [0, 2, 1])
 
 
 def self_normalized_importance_weights(
@@ -316,3 +342,91 @@ def pareto_khat(log_weights: tf.Tensor) -> float:
     exceedances = sorted_weights[-tail_size:] - cutoff
     shape, _location, _scale = genpareto.fit(exceedances, floc=0.0)
     return float(shape)
+
+
+def weighted_quantile(values, weights, quantiles):
+    """Weighted quantiles of a 1-D self-normalized-importance-weighted sample.
+
+    Used for the Milestone 1 Fixed Validation Gates' SBC-coverage and
+    interval-overlap checks. The preregistration names both gates without
+    specifying an estimator; this is a standard weighted-empirical-CDF
+    quantile (the smallest ``value`` whose cumulative normalized weight
+    reaches each target quantile) -- not an approximation choice specific to
+    this codebase, but recorded here because it was not previously frozen
+    anywhere.
+
+    Parameters
+    ----------
+    values, weights:
+        1-D arrays of equal length. ``weights`` need not be pre-normalized.
+    quantiles:
+        Sequence of target quantiles in ``[0, 1]``.
+    """
+    import numpy as np
+
+    values = np.asarray(values, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    order = np.argsort(values)
+    sorted_values = values[order]
+    cumulative = np.cumsum(weights[order])
+    cumulative = cumulative / cumulative[-1]
+    return np.array(
+        [sorted_values[np.searchsorted(cumulative, q)] for q in quantiles]
+    )
+
+
+def interval_overlap(a_low: float, a_high: float, b_low: float, b_high: float) -> float:
+    """Jaccard-style overlap coefficient between two closed intervals.
+
+    ``length(intersection) / length(union)``, in ``[0, 1]``. Used for the
+    Milestone 1 Fixed Validation Gates' "median 95% interval overlap" check,
+    which the preregistration names without specifying a formula; recorded
+    here for the same reason as :func:`weighted_quantile`. Two coincident
+    degenerate (zero-width) intervals return ``1.0``.
+    """
+    intersection = max(0.0, min(a_high, b_high) - max(a_low, b_low))
+    union = max(a_high, b_high) - min(a_low, b_low)
+    if union <= 0.0:
+        return 1.0
+    return intersection / union
+
+
+def snis_weighted_mean(values, weights):
+    """Self-normalized-importance-weighted mean along the leading (draw) axis."""
+    import numpy as np
+
+    values = np.asarray(values, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    weights = weights / weights.sum()
+    return np.tensordot(weights, values, axes=(0, 0))
+
+
+def snis_predictive_probability(beta_draws, weights, X):
+    """SNIS-weighted posterior-predictive probit probability.
+
+    Parameters
+    ----------
+    beta_draws:
+        ``[n_draws, n_covariates, n_species]``.
+    weights:
+        ``[n_draws]``, need not be pre-normalized.
+    X:
+        Design matrix, ``[n_sites, n_covariates]``.
+
+    Returns
+    -------
+    ``[n_sites, n_species]`` predictive probability, the self-normalized-
+    importance-weighted average of ``Phi(X @ beta)`` over draws -- the same
+    plug-in posterior-predictive estimator used for the held-out Brier/
+    log-loss Fixed Validation gate.
+    """
+    import numpy as np
+    from scipy.special import ndtr
+
+    beta_draws = np.asarray(beta_draws, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    weights = weights / weights.sum()
+    X = np.asarray(X, dtype=np.float64)
+    linear = np.einsum("ni,dis->dns", X, beta_draws)
+    probability = ndtr(linear)
+    return np.tensordot(weights, probability, axes=(0, 0))
