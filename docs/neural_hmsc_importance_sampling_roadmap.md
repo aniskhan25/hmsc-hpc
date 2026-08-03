@@ -227,8 +227,35 @@ distribution never received an explicit `sample_shape`, so repeated
 a sanity check before this script was built on it, not in anything already
 run — production training never called `.sample()`). Local mechanics
 smoke-tested end-to-end against a throwaway checkpoint (correctly failed
-every gate, as expected for an undertrained flow). Not yet run for real: no
-seed from `812M`-`813M` has been opened.
+every gate, as expected for an undertrained flow).
+
+**Run for real on LUMI (job `20659060`, 2026-08-04, `small` CPU partition,
+`00:48:49` elapsed): every single Fixed Validation Gate failed.**
+`native_gibbs` was valid on 27/27 fresh contexts (the reference is
+trustworthy); ESS ratio was `0.0005` (effectively 1 effective sample out of
+2000) and Pareto `k̂` was `1.265`, meaning the importance weights collapsed —
+the checkpoint's proposal is far enough from the true posterior that SNIS
+cannot correct it at this draw budget. Median interval overlap with
+`native_gibbs` was `0.0`. Point estimates retained partial signal
+(correlation `0.848`, truth-RMSE ratio `1.213`) but every calibration and
+proper-score gate failed outright (SBC coverage `0.010` against a
+`[0.925, 0.975]` target; Brier/log-loss ratios `1.325`/`1.634`). Full record
+and diagnosis:
+`docs/neural_hmsc_importance_sampling_v0_1_fixed_validation_terminal_result_2026-08-04.md`.
+
+**Milestone 1 is closed on this checkpoint.** Per the preregistration's stop
+rules, a fixed-validation failure keeps the reserved-evaluation (`813M`)
+block sealed; no seed from it has been or should be opened. No post-hoc
+calibration, gate tuning, or threshold tuning against this checkpoint is
+permitted. Any further attempt requires a new preregistration and fresh
+seeds, matching the "one permitted redesign" discipline used throughout this
+project's other closed milestones.
+
+**Direct answer to "is NIS-HMSC comparable to python-hmsc": no.** This
+checkpoint fails every parity gate, most severely on uncertainty (near-zero
+effective sample size, zero interval overlap) rather than point estimates.
+Python MCMC (`native_gibbs`) remains the only qualified reference for this
+scope, exactly as for every other neural attempt on this project.
 
 **M2: Add iid latent factors via sequential Monte Carlo (SMC).**
 Anneal from the flow proposal to the exact posterior over a temperature
