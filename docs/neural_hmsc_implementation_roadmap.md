@@ -12,11 +12,24 @@
 > but unimplemented.
 >
 > A candidate alternative/companion approach — amortized neural importance
-> sampling over identifiable HMSC summaries — is proposed in
-> `docs/neural_hmsc_importance_sampling_roadmap.md`. Its first milestone is
+> sampling over identifiable HMSC summaries — was proposed and fully run
+> (`docs/neural_hmsc_importance_sampling_roadmap.md`,
 > preregistered in
-> `docs/neural_hmsc_importance_sampling_v0_1_preregistration_2026-08-01.md`.
-> No implementation is authorized and no seed has been opened.
+> `docs/neural_hmsc_importance_sampling_v0_1_preregistration_2026-08-01.md`).
+> **It is closed (2026-08-04): every Fixed Validation Gate failed** (ESS
+> ratio `0.0005`, Pareto `k̂` `1.265`, zero interval overlap with MCMC — see
+> `docs/neural_hmsc_importance_sampling_v0_1_fixed_validation_terminal_result_2026-08-04.md`).
+> The failure was traced to a correctness mechanism (one-shot self-
+> normalized importance sampling) that requires the trained proposal to be
+> globally accurate at a fixed draw budget, which it was not.
+>
+> A redesigned successor —
+> attention-conditioned flow matching used as a Metropolis-corrected HMC
+> transport rather than an importance-sampling proposal, so correctness no
+> longer depends on the proposal being globally right in one shot — is
+> preregistered in
+> `docs/neural_hmsc_flow_transport_v0_1_preregistration_2026-08-04.md`. No
+> implementation is authorized and no seed has been opened.
 >
 > This document was rewritten on 2026-08-01 to replace a 5,367-line
 > append-only log with a closure summary. The full day-by-day history (every
@@ -278,12 +291,15 @@ Representative entry points:
   `neural_hmsc_m56_fixed_validation_terminal_result_2026-07-24.md`,
   `neural_hmsc_m57_fixed_validation_terminal_result_2026-07-26.md`,
   `generative_neural_hmsc_iid_v1_502m_failure_2026-07-30.md`,
-  `generative_neural_hmsc_iid_v2_final_disposable_failure_2026-08-01.md`.
+  `generative_neural_hmsc_iid_v2_final_disposable_failure_2026-08-01.md`,
+  `neural_hmsc_importance_sampling_v0_1_fixed_validation_terminal_result_2026-08-04.md`.
 - Real-data comparator evidence: `neural_hmsc_whittaker_validation_2026-06-29.md`,
   `neural_hmsc_big_spatial_transfer_validation_2026-07-01.md`.
 - Release/qualification records: `neural_hmsc_v0_1_release.md`,
   `neural_hmsc_variable_shape_probit_v1.md`, `neural_hmsc_benchmark_protocol.md`.
 - Active pivot: `neural_transport_hmsc_go_no_go_2026-08-01.md`,
   `neural_transport_hmsc_iid_probit_v0_1_preregistration_2026-08-01.md`.
-- Proposed alternative: `neural_hmsc_importance_sampling_roadmap.md`,
-  preregistered at `neural_hmsc_importance_sampling_v0_1_preregistration_2026-08-01.md`.
+- Closed alternative (importance sampling): `neural_hmsc_importance_sampling_roadmap.md`,
+  preregistered at `neural_hmsc_importance_sampling_v0_1_preregistration_2026-08-01.md`,
+  closed at `neural_hmsc_importance_sampling_v0_1_fixed_validation_terminal_result_2026-08-04.md`.
+- Proposed successor (flow transport): `neural_hmsc_flow_transport_v0_1_preregistration_2026-08-04.md`.
