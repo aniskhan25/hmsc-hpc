@@ -106,9 +106,17 @@ class SetTransformerEncoder(tf.keras.Model):
                 tf.keras.layers.Dense(dim, activation="swish"),
             ]
         )
-        self.site_blocks = [
-            SelfAttentionBlock(dim, num_heads) for _ in range(n_blocks)
-        ]
+        # `tf.keras.Sequential`, not a plain Python list: a bare list of
+        # layers is discovered by Keras's own `trainable_variables` walker
+        # but NOT by `tf.train.Checkpoint`'s object-graph walker, which
+        # silently drops these weights from every checkpoint (found via a
+        # failed checkpoint-roundtrip check in the disposable gate -- see
+        # `examples/run_flow_transport_v0_1_disposable_gate.py`). Sequential
+        # is a proper trackable object and applies each block in order on a
+        # single input, exactly matching the prior for-loop's behavior.
+        self.site_blocks = tf.keras.Sequential(
+            [SelfAttentionBlock(dim, num_heads) for _ in range(n_blocks)]
+        )
         self.site_pool = PoolingByMultiheadAttention(dim, num_heads, num_seeds=1)
 
         self.species_embed = tf.keras.Sequential(
@@ -117,9 +125,9 @@ class SetTransformerEncoder(tf.keras.Model):
                 tf.keras.layers.Dense(dim, activation="swish"),
             ]
         )
-        self.species_blocks = [
-            SelfAttentionBlock(dim, num_heads) for _ in range(n_blocks)
-        ]
+        self.species_blocks = tf.keras.Sequential(
+            [SelfAttentionBlock(dim, num_heads) for _ in range(n_blocks)]
+        )
 
     def call(self, X: tf.Tensor, Y: tf.Tensor) -> tf.Tensor:
         """Encode ``(X, Y)`` into a per-species context.
@@ -143,8 +151,7 @@ class SetTransformerEncoder(tf.keras.Model):
         site_richness = tf.reduce_mean(Y, axis=2, keepdims=True)
         site_features = tf.concat([X, site_richness], axis=-1)
         site_hidden = self.site_embed(site_features)
-        for block in self.site_blocks:
-            site_hidden = block(site_hidden)
+        site_hidden = self.site_blocks(site_hidden)
         site_summary = self.site_pool(site_hidden)  # [batch, dim]
 
         species_prevalence = tf.reduce_mean(Y, axis=1)
@@ -158,8 +165,7 @@ class SetTransformerEncoder(tf.keras.Model):
         )
         species_input = tf.concat([species_raw, site_summary_broadcast], axis=-1)
         species_hidden = self.species_embed(species_input)
-        for block in self.species_blocks:
-            species_hidden = block(species_hidden)
+        species_hidden = self.species_blocks(species_hidden)
         return species_hidden
 
 
