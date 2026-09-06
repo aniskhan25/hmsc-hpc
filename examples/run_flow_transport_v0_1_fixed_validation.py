@@ -90,6 +90,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -102,7 +103,8 @@ from pyhmsc.neural.generative_iid_mcmc import bulk_ess_values, split_rhat_values
 from pyhmsc.neural.importance_sampling import interval_overlap, snis_predictive_probability
 from pyhmsc.neural.simulator import simulate_fixed_effect_dataset
 
-HMC_HELPER_SCRIPT = Path(__file__).parent / "_run_single_hmc_candidate.py"
+HMC_HELPER_SCRIPT = Path(__file__).resolve().parent / "_run_single_hmc_candidate.py"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 N_SITES = 40
 N_SPECIES = 75
@@ -323,10 +325,23 @@ def _run_hmc_candidate(
     if candidate == "flow_transport":
         command += ["--checkpoint-path", checkpoint_path]
 
+    # Explicitly construct PYTHONPATH rather than relying on
+    # subprocess.run's default env inheritance: on LUMI, the top-level
+    # `python3` this script itself runs under is a Singularity-wrapped
+    # module-system launcher, and a nested subprocess spawn of the same
+    # interpreter from inside that wrapper did not reliably see the
+    # SINGULARITYENV_PYTHONPATH-forwarded value (a real crash observed
+    # during the first LUMI submission attempt: `ModuleNotFoundError: No
+    # module named 'pyhmsc.neural'`). REPO_ROOT is computed fresh from this
+    # already-successfully-imported script's own `__file__`, so it is
+    # correct regardless of that forwarding mechanism.
+    child_env = dict(os.environ)
+    child_env["PYTHONPATH"] = f"{REPO_ROOT}:{child_env.get('PYTHONPATH', '')}"
+
     last_error: subprocess.CalledProcessError | None = None
     for attempt in range(1, max_attempts + 1):
         try:
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(command, check=True, capture_output=True, text=True, env=child_env)
             break
         except subprocess.CalledProcessError as error:
             last_error = error
