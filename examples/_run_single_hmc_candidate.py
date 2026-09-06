@@ -22,7 +22,23 @@ sampler in its own subprocess (``python -m hmsc.run_gibbs_sampler``).
 from __future__ import annotations
 
 import argparse
+import sys
 import time
+from pathlib import Path
+
+# Forces this repo's own `pyhmsc` package to resolve ahead of any other
+# `pyhmsc` on the interpreter's default path. On LUMI, this script's
+# PYTHONPATH is not reliable: `sys.executable` there is a Singularity-
+# wrapped launcher, and a plain (non-`SINGULARITYENV_`-prefixed) PYTHONPATH
+# set via `subprocess.run(..., env=...)` on a nested subprocess spawn did
+# not propagate into the container -- confirmed directly (a diagnostic
+# print of `pyhmsc.__file__` resolved to
+# ``<venv>/lib64/python3.10/site-packages/pyhmsc/__init__.py``, an older,
+# separately pip-installed copy of the package with no ``neural``
+# subpackage at all, not this checkout's own ``pyhmsc/``). Manipulating
+# `sys.path` directly, inside the already-running interpreter, sidesteps
+# environment-variable propagation entirely.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import tensorflow as tf

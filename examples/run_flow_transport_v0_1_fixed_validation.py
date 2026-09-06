@@ -325,16 +325,17 @@ def _run_hmc_candidate(
     if candidate == "flow_transport":
         command += ["--checkpoint-path", checkpoint_path]
 
-    # Explicitly construct PYTHONPATH rather than relying on
-    # subprocess.run's default env inheritance: on LUMI, the top-level
-    # `python3` this script itself runs under is a Singularity-wrapped
-    # module-system launcher, and a nested subprocess spawn of the same
-    # interpreter from inside that wrapper did not reliably see the
-    # SINGULARITYENV_PYTHONPATH-forwarded value (a real crash observed
-    # during the first LUMI submission attempt: `ModuleNotFoundError: No
-    # module named 'pyhmsc.neural'`). REPO_ROOT is computed fresh from this
-    # already-successfully-imported script's own `__file__`, so it is
-    # correct regardless of that forwarding mechanism.
+    # Explicitly construct PYTHONPATH as a secondary defense (harmless
+    # elsewhere; on LUMI the real fix is in the subprocess script itself).
+    # A first attempt assumed subprocess.run's default env inheritance
+    # simply wasn't forwarding PYTHONPATH under LUMI's Singularity-wrapped
+    # `python3`, but that was wrong: a direct diagnostic (printing
+    # `pyhmsc.__file__` from inside the subprocess) showed the interpreter
+    # resolving `pyhmsc` to an unrelated, separately pip-installed copy in
+    # the venv's own site-packages (no `neural` subpackage at all) ahead of
+    # any PYTHONPATH-injected path, regardless of this env var. See
+    # examples/_run_single_hmc_candidate.py's own top-of-file comment for
+    # the actual fix (`sys.path.insert(0, ...)` inside the child process).
     child_env = dict(os.environ)
     child_env["PYTHONPATH"] = f"{REPO_ROOT}:{child_env.get('PYTHONPATH', '')}"
 
@@ -347,7 +348,8 @@ def _run_hmc_candidate(
             last_error = error
             print(
                 f"[{candidate}] subprocess attempt {attempt}/{max_attempts} failed:\n"
-                f"{error.stderr[-4000:]}",
+                f"--- stdout ---\n{error.stdout[-4000:]}\n"
+                f"--- stderr ---\n{error.stderr[-4000:]}",
                 flush=True,
             )
     else:
