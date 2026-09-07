@@ -1,14 +1,22 @@
-"""Milestone 0 diagnostic for `neural_hmsc_targeted_block_v0_1`.
+"""Milestone 0 diagnostic for `neural_hmsc_targeted_block_v0_1` (re-run at
+8 datasets).
 
-Opens the sealed `830M` diagnostic seed block reserved in
-`docs/neural_hmsc_targeted_block_v0_1_seed_audit_2026-09-07.json.md`, per
-the Frozen Diagnostic Procedure and Frozen Decision Rule sections of
-`docs/neural_hmsc_targeted_block_v0_1_preregistration_2026-09-07.md`.
+The first run (3 datasets, `docs/neural_hmsc_targeted_block_v0_1_diagnostic_result_2026-09-07.md`)
+returned `ambiguous_finding`: `Lambda` and `Eta` tied within `1.08x`, short
+of the frozen `3.0x` separation margin, though both were severely and
+consistently worse than `Beta`/`Alpha` in every dataset. Per the
+preregistration's own Frozen Decision Rule section, an ambiguous finding
+prescribes re-running with more datasets before any Milestone 1 decision.
+This re-run opens the additional seeds reserved in
+`docs/neural_hmsc_targeted_block_v0_1_seed_audit_amendment_2026-09-07.json.md`
+to bring the total to 8 datasets, re-applying the exact same frozen
+procedure and decision rule -- nothing else has changed (same model scope,
+same sweep budget, same tracked-block list, same thresholds).
 
 Purely classical: no neural network, no training, no candidate. Measures
 per-block bulk ESS/R-hat across `Beta`, `Eta`, `Lambda`, `Alpha` (`Sigma`
 dropped -- fixed under this model's probit response, confirmed by the
-disposable gate) on 3 independently simulated datasets at the frozen model
+disposable gate) on 8 independently simulated datasets at the frozen model
 scope (100 sites, 30 species, one `spatial_full` random level, 2 latent
 factors), each fit with 4 chains at the frozen 15000-sweep budget
 (`transient=5000, thin=10, samples=1000`). Applies the frozen decision rule
@@ -35,7 +43,10 @@ N_SITES = 100
 N_SPECIES = 30
 N_FACTORS = 2
 
-FULL_N_DATASETS = 3
+# 8 total: the original 3 (830000001-830000003 / 830100001-830100012) plus
+# 5 more reserved by the seed audit amendment (830000004-830000008 /
+# 830100013-830100032, contiguous with the original ranges).
+FULL_N_DATASETS = 8
 DIAGNOSTIC_CONTEXT_SEEDS = list(range(830000001, 830000001 + FULL_N_DATASETS))
 DIAGNOSTIC_CHAIN_SEED_BLOCKS = [
     list(range(830100001 + 4 * i, 830100001 + 4 * i + 4)) for i in range(FULL_N_DATASETS)
@@ -228,7 +239,7 @@ def main() -> None:
         "targeting that block specifically."
     )
 
-    report_path = Path("docs/neural_hmsc_targeted_block_v0_1_diagnostic_2026-09-07.json")
+    report_path = Path("docs/neural_hmsc_targeted_block_v0_1_diagnostic_rerun_2026-09-07.json")
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(json.dumps(report, indent=2, sort_keys=True))
     print(f"\nwrote {report_path}")
