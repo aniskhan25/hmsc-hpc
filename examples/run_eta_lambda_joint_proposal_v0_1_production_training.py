@@ -145,7 +145,10 @@ def _generate_production_corpus(n_contexts: int) -> list[dict]:
     return contexts
 
 
-def _run_teacher_chains(dataset, teacher_seeds: list[int], workdir: Path):
+def _run_teacher_chains(
+    dataset, teacher_seeds: list[int], workdir: Path,
+    teacher_transient: int = TEACHER_TRANSIENT, teacher_thin: int = TEACHER_THIN,
+):
     model = HmscModel(
         Y=dataset.Y,
         X=dataset.X,
@@ -165,11 +168,11 @@ def _run_teacher_chains(dataset, teacher_seeds: list[int], workdir: Path):
     for chain_index, teacher_seed in enumerate(teacher_seeds):
         fit = model.sample(
             samples=TEACHER_SAMPLES,
-            transient=TEACHER_TRANSIENT,
-            thin=TEACHER_THIN,
+            transient=teacher_transient,
+            thin=teacher_thin,
             chains=1,
             init="python-native",
-            verbose=TEACHER_TRANSIENT + TEACHER_THIN * TEACHER_SAMPLES,
+            verbose=teacher_transient + teacher_thin * TEACHER_SAMPLES,
             workdir=workdir / f"chain_{chain_index}",
             rng_seed=teacher_seed,
         )
@@ -216,6 +219,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--min-eligible-contexts", type=int, default=60)
     parser.add_argument("--hidden-units", type=int, default=HIDDEN_UNITS)
     parser.add_argument(
+        "--teacher-transient", type=int, default=TEACHER_TRANSIENT,
+        help="Override the escalation-confirmed teacher-chain transient (diagnostic use only).",
+    )
+    parser.add_argument(
+        "--teacher-thin", type=int, default=TEACHER_THIN,
+        help="Override the escalation-confirmed teacher-chain thin (diagnostic use only).",
+    )
+    parser.add_argument(
         "--workdir",
         type=Path,
         default=Path("/private/tmp/eta_lambda_joint_proposal_v0_1_production_training"),
@@ -240,8 +251,8 @@ def main() -> None:
         "is_full_scale": args.n_contexts == FULL_N_CONTEXTS and args.epochs == 200,
         "teacher_mcmc": {
             "samples": TEACHER_SAMPLES,
-            "transient": TEACHER_TRANSIENT,
-            "thin": TEACHER_THIN,
+            "transient": args.teacher_transient,
+            "thin": args.teacher_thin,
             "chains": TEACHER_CHAINS,
         },
         "eligibility_discrepancy_max": ELIGIBILITY_DISCREPANCY_MAX,
@@ -258,6 +269,7 @@ def main() -> None:
         eta_by_chain, lambda_by_chain = _run_teacher_chains(
             context["dataset"], context["teacher_seeds"],
             args.workdir / f"context_{context['context_seed']}",
+            teacher_transient=args.teacher_transient, teacher_thin=args.teacher_thin,
         )
         finite = bool(np.isfinite(eta_by_chain).all() and np.isfinite(lambda_by_chain).all())
         eligibility = (
