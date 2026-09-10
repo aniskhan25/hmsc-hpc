@@ -4,7 +4,9 @@ Date: 2026-09-09
 
 Protocol: `neural_hmsc_eta_lambda_joint_proposal_v0_1`
 
-Decision: `production_calibration_insufficient_do_not_submit_full_run`
+Decision: `production_teacher_budget_recalibrated_to_180000_sweeps_pending_lumi_go_ahead`
+
+(Original decision at first writing, superseded below: `production_calibration_insufficient_do_not_submit_full_run`.)
 
 ## Scope
 
@@ -99,6 +101,52 @@ Two independent levers, not mutually exclusive:
    substantially -- a robust statistic would still likely fail that
    context, correctly.
 
-This document does not choose between these levers or re-run anything --
-that is a real design decision (compute-cost/statistical-robustness
-tradeoff) reported here for a decision, not resolved unilaterally.
+This document did not originally choose between these levers -- that
+section is preserved above as the honest record of the diagnosis as first
+written. It was followed up immediately with lever 1 (below).
+
+## Re-Calibration: Escalating the Teacher Budget on the Same 4 Contexts
+
+The same `4` real contexts (`840200001`-`840200004`, teacher seeds
+`840300001`-`840300016` -- no new seeds opened, same seeds run longer)
+were re-tested at the escalation procedure's own untested levels 2
+(`90000` total sweeps: `transient=30000, thin=60`) and 3 (`180000` total
+sweeps: `transient=60000, thin=120`):
+
+| Level | Total sweeps/chain | `840200001` | `840200002` | `840200003` | `840200004` | Eligible |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 (original) | `45000` | `6.68%` | `8.21%` | `87.44%` | `4.29%` | `1/4` |
+| 2 | `90000` | `3.25%` | `4.05%` | `8.27%` | `2.77%` | `3/4` |
+| 3 | `180000` | `3.12%` | `2.58%` | `3.12%` | `2.12%` | **`4/4`** |
+
+Level 3 is decisive: every context clears the `5%` bar with tight,
+mutually consistent margins (`2.1%`-`3.2%`, no outliers), and context
+`840200003` -- the level-1 run's `87%` severe outlier -- fell smoothly
+through `8.27%` to `3.12%` as the budget doubled twice. This is exactly
+the signature of ordinary MCMC under-convergence responding to more
+sweeps, not a structural pathology in that context's data or posterior
+geometry (already ruled out separately above). Local wall-clock for the
+level-3 run (`~20` hours across `16` chains, run unattended overnight) is
+not a trustworthy compute estimate -- almost certainly inflated by the
+laptop sleeping during the run -- and is not used for LUMI planning
+below.
+
+## Updated Decision
+
+`180000` sweeps/chain (`transient=60000, thin=120, samples=1000`, `4`
+chains) is adopted as the production teacher-chain budget, replacing the
+single-dataset escalation procedure's level-1 result. This is now the
+default in
+`examples/run_eta_lambda_joint_proposal_v0_1_production_training.py`.
+This resolves the eligibility shortfall directly (lever 1 from the
+original diagnosis) on real evidence from `4/4` production contexts, so
+lever 2 (a more robust eligibility statistic) is not needed and was not
+adopted -- the `5%`-tolerance, max-across-chains criterion the escalation
+procedure originally defined is kept as-is.
+
+This re-calibration is local, non-ledger-seed-safe (same `4` contexts,
+same teacher seeds, just longer chains) and does not itself authorize a
+full `72`-context LUMI submission. Per this protocol's established
+discipline, that submission -- real HPC allocation spend, `288` chains at
+`4`x the originally-budgeted sweep count -- is reported here for the
+user's explicit go-ahead, not started unilaterally.

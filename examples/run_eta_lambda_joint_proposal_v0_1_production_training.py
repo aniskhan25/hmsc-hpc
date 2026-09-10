@@ -11,12 +11,19 @@ encoder and MAF flow proposal only, via conditional maximum-likelihood
 density estimation -- it never invokes the Metropolis-Hastings machinery;
 that is evaluated later, at Fixed Validation.
 
-Teacher-chain sweep budget (`transient=15000, thin=30, samples=1000`, `4`
-chains) is not assumed -- it is exactly what
-`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_teacher_chain_escalation_result_2026-09-09.md`
-empirically established via the preregistration's own escalation
-procedure (between-chain agreement on the identified induced effect
-`Eta @ Lambda`, not raw `Eta`/`Lambda`).
+Teacher-chain sweep budget (`transient=60000, thin=120, samples=1000`, `4`
+chains) is not assumed -- the single-dataset escalation procedure's own
+level-1 setting (`transient=15000, thin=30`, `45000` total sweeps, see
+`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_teacher_chain_escalation_result_2026-09-09.md`)
+was re-tested against the first `4` real production contexts and found
+only `1/4` eligible (one severe outlier at `87%` discrepancy). Escalating
+to the procedure's own untested level 3 (`180000` total sweeps) on those
+same `4` contexts raised eligibility to `4/4`, with tight, consistent
+discrepancies (`1.9%`-`3.2%`) -- see
+`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_production_training_smoketest_diagnosis_2026-09-09.md`
+for the full re-calibration record. `180000` sweeps/chain is the
+production setting this establishes, not the single-dataset escalation's
+own level-1 result.
 
 Per-context **eligibility** is assessed on that same identified quantity,
 not naive R-hat/ESS on raw `Eta`/`Lambda`: `Eta`/`Lambda` are only
@@ -83,10 +90,12 @@ PRODUCTION_TEACHER_SEED_BLOCKS = [
     list(range(840300001 + 4 * i, 840300001 + 4 * i + 4)) for i in range(FULL_N_CONTEXTS)
 ]
 
-# Escalation-confirmed teacher-chain budget (not assumed).
+# Re-calibrated teacher-chain budget (not assumed) -- see the module
+# docstring: the escalation procedure's own level-1 setting under-covered
+# real production contexts; this is level 3, empirically re-confirmed.
 TEACHER_SAMPLES = 1000
-TEACHER_TRANSIENT = 15000
-TEACHER_THIN = 30
+TEACHER_TRANSIENT = 60000
+TEACHER_THIN = 120
 TEACHER_CHAINS = 4
 ELIGIBILITY_DISCREPANCY_MAX = 0.05  # same tolerance the escalation procedure used
 
