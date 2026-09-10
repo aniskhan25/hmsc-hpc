@@ -148,5 +148,27 @@ This re-calibration is local, non-ledger-seed-safe (same `4` contexts,
 same teacher seeds, just longer chains) and does not itself authorize a
 full `72`-context LUMI submission. Per this protocol's established
 discipline, that submission -- real HPC allocation spend, `288` chains at
-`4`x the originally-budgeted sweep count -- is reported here for the
-user's explicit go-ahead, not started unilaterally.
+`4`x the originally-budgeted sweep count -- was reported here for the
+user's explicit go-ahead before being started.
+
+## LUMI Submission: First Attempt Cancelled, Time Budget Corrected
+
+Job `21909569` was submitted at a `48h` time budget (derived from local
+per-chain timing). Two consecutive chains completed at a steady `~763s/
+chain` -- roughly `2x` the local rate, and the opposite of
+`flow_transport_v0_1`'s own LUMI-faster-than-local comparison. At that
+rate `288` chains need `~61h`, uncomfortably close to `48h`, and the
+script only wrote its report once after every context finished --
+meaning a mid-run timeout would have lost the entire run's compute with
+no result at all. The job was cancelled after `2/288` chains
+(`~25` minutes of compute) rather than risk that outcome.
+
+Two fixes, both committed: (1) the production-training script now writes
+its interim report after every context's MCMC completes, not just once
+at the end, so a timeout preserves all contexts computed so far; (2) the
+sbatch script's time budget was raised to `72h`, the `small` partition's
+own ceiling, since that is the most time obtainable on a single job
+(margin over the `~61h` estimate is thinner than this project's usual
+practice, `~1.17x` rather than `~1.3-1.6x`, but there is no way to widen
+it further within one job on this partition). Resubmitted as a fresh job
+after this fix.

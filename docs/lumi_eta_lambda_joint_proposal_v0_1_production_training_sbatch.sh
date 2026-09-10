@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=48:00:00
+#SBATCH --time=72:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -38,20 +38,27 @@
 # workload shape on this branch's prior protocols. The encoder/MAF
 # network is comparably small.
 #
-# Time budget: local per-chain timing at levels 1 (45000 sweeps, 98.9s)
-# and 2 (90000 sweeps, 190.4s) decomposes cleanly into a ~7.4s per-chain
-# TF graph re-init overhead (matching flow_transport's own independently
-# measured ~6-7s) plus ~0.00203s/sweep, giving ~373s/chain at 180000
-# sweeps. 72 contexts x 4 chains = 288 chains run sequentially (one
-# sample() call per chain) -> ~29.9h MCMC. Adding a training-phase
-# estimate (200 epochs, comparable architecture size to
-# flow_transport's, which measured ~2.7h at its own full scale) gives
-# a combined estimate of ~33h. 48h gives real margin (~1.45x) over that
-# estimate; the `small` partition allows up to 3 days, so this is not
-# close to the partition's own ceiling. If this consistently
-# under/over-shoots on LUMI's actual hardware, that is itself useful
-# calibration data for later stages (Fixed Validation, Reserved
-# Evaluation) on this protocol.
+# Time budget: an earlier local-timing-based estimate (~33h) turned out
+# to understate LUMI's actual per-chain cost -- a first live attempt
+# (job 21909569, cancelled after 2 chains once the pattern was clear)
+# measured a steady ~763s/chain at the 180000-sweep budget on LUMI's
+# `small` partition, roughly 2x the local rate (the opposite of
+# flow_transport's own LUMI-vs-local comparison, where LUMI ran faster
+# -- this protocol's heavier per-sweep spatial-precision-matrix work
+# apparently does not follow that pattern). 288 chains sequential
+# (one sample() call per chain) -> ~61h MCMC. NIS-HMSC's own completed
+# production run (same MAF density-estimation training objective)
+# measured an 18-minute training phase at full scale, so training is not
+# the bottleneck here. 72h (the `small` partition's ceiling) is used
+# because the ~61h MCMC estimate alone leaves only ~1.17x margin at that
+# ceiling -- thinner than this project's usual ~1.3-1.6x margin, and
+# there is no larger single-job budget available on this partition to
+# widen it further. The production-training script writes its interim
+# report after every context's MCMC completes (not just once at the very
+# end), specifically so that if this job is still killed by the time
+# limit, every context computed so far is preserved on disk rather than
+# the whole run being lost -- see the smoke-test diagnosis doc for why
+# this safeguard was added.
 
 set -euo pipefail
 

@@ -304,9 +304,17 @@ def main() -> None:
             eligible_contexts.append(
                 {**context, "eta_by_chain": eta_by_chain, "lambda_by_chain": lambda_by_chain}
             )
+        # Written after every context, not just once at the end: a job that
+        # is killed mid-MCMC (e.g. a SLURM timeout) still leaves every
+        # context computed so far on disk, instead of losing the whole run.
+        report["n_contexts_mcmc_completed"] = index + 1
+        report["mcmc_wall_clock_seconds_so_far"] = time.time() - t_mcmc_start
+        report["mcmc_in_progress"] = (index + 1) < args.n_contexts
+        args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
     report["mcmc_wall_clock_seconds"] = time.time() - t_mcmc_start
     report["n_eligible_contexts"] = len(eligible_contexts)
+    report["mcmc_in_progress"] = False
 
     args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"wrote interim (pre-training) report to {args.report}", flush=True)
