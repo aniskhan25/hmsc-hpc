@@ -74,8 +74,13 @@ def main() -> None:
         made_hidden_units=MADE_HIDDEN_UNITS,
     )
     # Build variables with a dummy forward pass before restoring (matches
-    # the pattern already used when diagnosing the trainable_variables bug).
-    dummy_X = tf.zeros([1, N_SITES, 3], dtype=tf.float32)
+    # the pattern already used when diagnosing the trainable_variables
+    # bug). 2 covariates, not 3: `simulate_spatial_latent_effect_dataset`'s
+    # `dataset.X` has only ["x1", "x2"] columns -- "Intercept" is handled
+    # by the model formula internally, never an explicit X column (this
+    # was gotten wrong on the first attempt at this script, caught by the
+    # shape-mismatch this checkpoint-restore verification exists to catch).
+    dummy_X = tf.zeros([1, N_SITES, 2], dtype=tf.float32)
     dummy_Y = tf.zeros([1, N_SITES, N_SPECIES], dtype=tf.float32)
     dummy_ctx = proposal.encode_context(dummy_X, dummy_Y)
     _ = proposal.log_prob_from_context(
