@@ -178,16 +178,29 @@ def run_augmented_gibbs_sampler(
                     iWg_at_alpha=_iWg, detWg_at_alpha=_detWg, Psi=_Psi, Delta=_Delta,
                 )
 
-            Eta_current = params["Eta"][0][None, :, :]
-            Lambda_current = params["Lambda"][0][None, :, :]
+            # Cast to float32 before crossing into the proposal: the
+            # classical sampler is float64 throughout, but the trained
+            # proposal's MAF (and its base distribution) is natively
+            # float32 -- metropolis_hastings_joint_move's own log-ratio
+            # combination already casts every log-probability term to
+            # float64 individually (see that function's own comment for
+            # why), but it still calls proposal.log_prob_from_context on
+            # Eta_current/Lambda_current directly, which requires them to
+            # already be float32. The oracle itself tolerates either
+            # dtype (it casts Beta/Z/... to match Eta's own dtype
+            # internally), so evaluating it at a float32 "current" point
+            # here is consistent with how it already evaluates the
+            # proposal's native-float32 "proposed" point.
+            Eta_current = tf.cast(params["Eta"][0][None, :, :], tf.float32)
+            Lambda_current = tf.cast(params["Lambda"][0][None, :, :], tf.float32)
             seed_counter += 1
             Eta_next, Lambda_next, accepted, log_accept_ratio = metropolis_hastings_joint_move(
                 Eta_current, Lambda_current,
                 context=context, proposal=proposal, target_log_prob_fn=target_log_prob_fn,
                 seed=seed_counter,
             )
-            params["Eta"][0] = Eta_next[0]
-            params["Lambda"][0] = Lambda_next[0]
+            params["Eta"][0] = tf.cast(Eta_next[0], dtype)
+            params["Lambda"][0] = tf.cast(Lambda_next[0], dtype)
             mh_log["accepted"].append(bool(accepted.numpy()))
             mh_log["log_accept_ratio"].append(float(log_accept_ratio.numpy()))
 
