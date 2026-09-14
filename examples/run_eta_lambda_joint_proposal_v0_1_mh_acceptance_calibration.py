@@ -1,0 +1,186 @@
+"""M-H healthy-acceptance-range calibration for
+`neural_hmsc_eta_lambda_joint_proposal_v0_1` Fixed Validation
+(`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_fixed_validation_plan_2026-09-14.md`,
+stage 3).
+
+Runs the augmented-sampler harness
+(`pyhmsc.neural.eta_lambda_augmented_sampler.run_augmented_gibbs_sampler`)
+with the actual trained checkpoint
+(`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_production_training_corrected_complete_2026-09-14.md`)
+on several non-ledger datasets, to characterize the empirical M-H
+acceptance-rate distribution this checkpoint actually produces --
+neither assumed nor invented before seeing real numbers. No seed from
+the sealed `840M` block is opened.
+
+Intended to run on LUMI (not local): the local development machine has a
+documented, unrelated bug where running `HmscModel.compile()` in the same
+process as any subsequent `tfd.WishartTriL.sample()` call (inside
+`updateGammaV`, part of every sweep) hangs indefinitely -- see
+`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_augmented_sampler_validation_2026-09-14.md`.
+Every real production run on LUMI already exercises `updateGammaV`
+successfully via the identical in-process `HmscModel.sample()` path, so
+this is treated as environment-specific (very likely macOS/ARM64), not
+expected to recur here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import tensorflow as tf
+
+from pyhmsc import HmscModel
+from pyhmsc.neural.eta_lambda_joint_proposal import EtaLambdaFlowProposal
+from pyhmsc.neural.eta_lambda_augmented_sampler import run_augmented_gibbs_sampler
+from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
+from hmsc.utils.export_native_utils import load_native_params
+
+N_SITES = 100
+N_SPECIES = 30
+N_FACTORS = 2
+
+# Non-ledger, below-one-million seeds, distinct from every seed already
+# used elsewhere in this protocol's non-ledger fixtures.
+DATASET_SEEDS = [601, 602, 603, 604]
+
+HIDDEN_UNITS = 64
+N_AUTOREGRESSIVE_STEPS = 4
+MADE_HIDDEN_UNITS = (64, 64)
+
+CALIBRATION_TRANSIENT = 2000
+CALIBRATION_THIN = 1
+CALIBRATION_SAMPLES = 3000  # sweeps whose M-H accept/reject is recorded, post-transient
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint-path", type=str, required=True,
+                         help="Path to the trained EtaLambdaFlowProposal checkpoint prefix.")
+    parser.add_argument("--report", type=Path,
+                         default=Path("docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration_2026-09-14.json"))
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
+
+    proposal = EtaLambdaFlowProposal(
+        n_sites=N_SITES, n_species=N_SPECIES, nf=N_FACTORS,
+        hidden_units=HIDDEN_UNITS, n_autoregressive_steps=N_AUTOREGRESSIVE_STEPS,
+        made_hidden_units=MADE_HIDDEN_UNITS,
+    )
+    # Build variables with a dummy forward pass before restoring (matches
+    # the pattern already used when diagnosing the trainable_variables bug).
+    dummy_X = tf.zeros([1, N_SITES, 3], dtype=tf.float32)
+    dummy_Y = tf.zeros([1, N_SITES, N_SPECIES], dtype=tf.float32)
+    dummy_ctx = proposal.encode_context(dummy_X, dummy_Y)
+    _ = proposal.log_prob_from_context(
+        tf.zeros([1, N_SITES, N_FACTORS], dtype=tf.float32),
+        tf.zeros([1, N_FACTORS, N_SPECIES], dtype=tf.float32),
+        dummy_ctx,
+    )
+    # assert_existing_objects_matched (not expect_partial): fail loudly if
+    # any tracked object -- including self.mades, a plain list of
+    # tf.Module (not tf.keras.layers.Layer) objects, the exact structure
+    # already found to break Keras's own trainable_variables aggregation
+    # -- did not actually restore, rather than silently proceeding with a
+    # partially-random proposal.
+    made_checksum_before = float(tf.reduce_sum(tf.abs(proposal.mades[0].trainable_variables[0])).numpy())
+    checkpoint = tf.train.Checkpoint(proposal=proposal)
+    checkpoint.restore(args.checkpoint_path).assert_existing_objects_matched()
+    made_checksum_after = float(tf.reduce_sum(tf.abs(proposal.mades[0].trainable_variables[0])).numpy())
+    if made_checksum_before == made_checksum_after:
+        raise RuntimeError(
+            "mades[0]'s first trainable variable is bit-identical before and after "
+            "restore -- the flow's weights were not actually updated by the checkpoint "
+            "restore (checksum before/after: "
+            f"{made_checksum_before} == {made_checksum_after}). Refusing to proceed with "
+            "what would be an effectively untrained proposal."
+        )
+    print(f"restored checkpoint from {args.checkpoint_path} "
+          f"(mades[0] checksum {made_checksum_before:.4f} -> {made_checksum_after:.4f}, confirmed changed)", flush=True)
+
+    report = {
+        "protocol": "neural_hmsc_eta_lambda_joint_proposal_v0_1",
+        "stage": "mh_acceptance_calibration",
+        "checkpoint_path": args.checkpoint_path,
+        "dataset_seeds": DATASET_SEEDS,
+        "calibration_transient": CALIBRATION_TRANSIENT,
+        "calibration_thin": CALIBRATION_THIN,
+        "calibration_samples": CALIBRATION_SAMPLES,
+        "datasets": [],
+    }
+
+    for dataset_seed in DATASET_SEEDS:
+        dataset = simulate_spatial_latent_effect_dataset(
+            n_sites=N_SITES, n_species=N_SPECIES, n_factors=N_FACTORS,
+            distribution="probit", seed=dataset_seed,
+        )
+        with TemporaryDirectory() as tmp:
+            model = HmscModel(
+                Y=dataset.Y, X=dataset.X, x_formula="~ x1 + x2", distr="probit",
+                study_design=dataset.study_design,
+                random_levels={
+                    "plot": {
+                        "column": "plot", "type": "spatial_full",
+                        "coords": ["xcoord", "ycoord"], "nf": N_FACTORS,
+                    }
+                },
+            )
+            compiled = model.compile(Path(tmp) / "compiled", chains=1)
+            modelDims, modelData, priorHyperparams, modelHyperparams, rLHyperparams, initParList, nChains = (
+                load_native_params(compiled.init_json)
+            )
+
+            X_tensor = tf.constant(dataset.X.to_numpy()[None, :, :], dtype=tf.float32)
+            Y_tensor = tf.constant(dataset.Y.to_numpy()[None, :, :], dtype=tf.float32)
+            context = proposal.encode_context(X_tensor, Y_tensor)
+
+            print(f"dataset {dataset_seed}: running augmented sampler with trained proposal...", flush=True)
+            samples = run_augmented_gibbs_sampler(
+                initParList[0], modelDims, modelData, priorHyperparams, rLHyperparams,
+                num_samples=CALIBRATION_SAMPLES, sample_burnin=CALIBRATION_TRANSIENT,
+                sample_thining=CALIBRATION_THIN,
+                proposal=proposal, context=context, expected_nf=N_FACTORS,
+                rng_seed=dataset_seed, dtype=np.float64, verbose=500,
+            )
+            mh_log = samples["mh_log"]
+            accepted = np.array(mh_log["accepted"])
+            log_ratios = np.array(mh_log["log_accept_ratio"])
+            acceptance_rate = float(accepted.mean())
+            # Post-transient-only rate too, in case the proposal/target
+            # relationship shifts once the chain has left its init state.
+            post_transient_rate = float(accepted[CALIBRATION_TRANSIENT:].mean())
+            print(f"dataset {dataset_seed}: overall acceptance_rate={acceptance_rate:.4f} "
+                  f"post_transient={post_transient_rate:.4f}", flush=True)
+            report["datasets"].append({
+                "dataset_seed": dataset_seed,
+                "n_sweeps": len(accepted),
+                "overall_acceptance_rate": acceptance_rate,
+                "post_transient_acceptance_rate": post_transient_rate,
+                "log_accept_ratio_median": float(np.median(log_ratios)),
+                "log_accept_ratio_p10": float(np.percentile(log_ratios, 10)),
+                "log_accept_ratio_p90": float(np.percentile(log_ratios, 90)),
+            })
+            args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+
+    rates = [d["post_transient_acceptance_rate"] for d in report["datasets"]]
+    report["acceptance_rate_summary"] = {
+        "mean": float(np.mean(rates)), "min": float(np.min(rates)), "max": float(np.max(rates)),
+    }
+    report["explicit_non_claims"] = (
+        "This stage characterizes the empirical acceptance-rate distribution only. "
+        "It does not itself select a healthy-range threshold or score any Fixed "
+        "Validation gate -- that decision is made from these numbers, not assumed here."
+    )
+    args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    print(f"\nwrote {args.report}")
+
+
+if __name__ == "__main__":
+    main()
