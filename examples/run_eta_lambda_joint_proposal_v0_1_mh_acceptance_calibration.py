@@ -156,24 +156,25 @@ def main() -> None:
             mh_log = samples["mh_log"]
             accepted = np.array(mh_log["accepted"])
             log_ratios = np.array(mh_log["log_accept_ratio"])
+            # The augmented sampler only inserts the M-H move for
+            # n >= sample_burnin (nf is only guaranteed stable there --
+            # see eta_lambda_augmented_sampler's module docstring), so
+            # every entry in mh_log is already post-burnin; no further
+            # slicing needed.
             acceptance_rate = float(accepted.mean())
-            # Post-transient-only rate too, in case the proposal/target
-            # relationship shifts once the chain has left its init state.
-            post_transient_rate = float(accepted[CALIBRATION_TRANSIENT:].mean())
-            print(f"dataset {dataset_seed}: overall acceptance_rate={acceptance_rate:.4f} "
-                  f"post_transient={post_transient_rate:.4f}", flush=True)
+            print(f"dataset {dataset_seed}: acceptance_rate={acceptance_rate:.4f} "
+                  f"(n={len(accepted)} post-burnin M-H moves)", flush=True)
             report["datasets"].append({
                 "dataset_seed": dataset_seed,
-                "n_sweeps": len(accepted),
-                "overall_acceptance_rate": acceptance_rate,
-                "post_transient_acceptance_rate": post_transient_rate,
+                "n_mh_moves": len(accepted),
+                "acceptance_rate": acceptance_rate,
                 "log_accept_ratio_median": float(np.median(log_ratios)),
                 "log_accept_ratio_p10": float(np.percentile(log_ratios, 10)),
                 "log_accept_ratio_p90": float(np.percentile(log_ratios, 90)),
             })
             args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
-    rates = [d["post_transient_acceptance_rate"] for d in report["datasets"]]
+    rates = [d["acceptance_rate"] for d in report["datasets"]]
     report["acceptance_rate_summary"] = {
         "mean": float(np.mean(rates)), "min": float(np.min(rates)), "max": float(np.max(rates)),
     }

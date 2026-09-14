@@ -36,19 +36,31 @@ once by the caller and passed in fixed for the whole run -- matching the
 Frozen Neural Representation section's independence-sampler design (no
 per-sweep re-encoding).
 
-A real, load-bearing safety check: the trained proposal is frozen to a
-fixed ``(Eta, Lambda)`` dimensionality (``nf=2`` for this protocol's
-scope), but this protocol's Frozen Model Scope allows ``updateNf`` to
-grow the factor count up to ``nfMax=4`` during burn-in (the model
-configuration used throughout this protocol sets only ``nf=2``, which
+A real, load-bearing safety check, and a real design consequence it led
+to: the trained proposal is frozen to a fixed ``(Eta, Lambda)``
+dimensionality (``nf=2`` for this protocol's scope), but this protocol's
+Frozen Model Scope allows ``updateNf`` to grow the factor count up to
+``nfMax=4`` **during burn-in only** (the model configuration used
+throughout this protocol sets only ``nf=2``, which
 ``pyhmsc.compiler``/``pyhmsc.r_bridge`` default to ``nfMin=2, nfMax=4`` --
 confirmed by reading their source, not assumed). Every prior real run in
-this protocol happened to keep ``nf=2`` throughout (every loaded posterior
-array had consistent shape, no exception was ever raised), but that was
-never explicitly verified during sampling itself. This module raises
-immediately if ``Eta``'s factor count ever differs from what the supplied
-proposal expects, rather than silently proceeding with a shape mismatch
-or, worse, a silent broadcast.
+this protocol happened to keep ``nf=2`` throughout post-burnin sampling
+(every loaded posterior array had consistent shape, no exception was ever
+raised), but that was never explicitly verified during sampling itself --
+and the first live run of this module against a genuinely fresh
+(non-ledger, from-scratch-initialized) dataset immediately found ``nf``
+growing to ``3`` mid-burn-in. Since ``updateNf`` only ever runs when
+``n < sample_burnin`` (below), ``nf`` is permanently frozen once burn-in
+ends -- so **the M-H move is only inserted for ``n >= sample_burnin``**,
+never during burn-in/transient sweeps. This is not a loosening of
+faithfulness: ESS, the quantity this whole protocol's efficiency gate is
+built around, is itself a post-burnin concept, so the move's absence
+during burn-in costs nothing relative to the preregistration's own
+scientific question, while ducking a real dimensionality conflict that
+has no other correct resolution (a fixed-dimension proposal cannot
+possibly propose into a factor space it was never trained on). The
+safety check itself remains live for every post-burnin sweep, raising
+immediately on any mismatch rather than silently proceeding.
 """
 
 from __future__ import annotations
@@ -107,10 +119,11 @@ def run_augmented_gibbs_sampler(
     (no additional move). If ``proposal`` is given (an
     ``EtaLambdaFlowProposal``, trained or untrained -- ``context`` must
     be its precomputed ``encode_context(X, Y)`` output), one M-H
-    ``(Eta, Lambda)`` move is inserted per sweep as described in the
-    module docstring; ``expected_nf`` must then be given (the joint
-    proposal's frozen factor count) and every sweep's actual factor
-    count is checked against it.
+    ``(Eta, Lambda)`` move is inserted per **post-burnin** sweep
+    (``n >= sample_burnin``) as described in the module docstring;
+    ``expected_nf`` must then be given (the joint proposal's frozen
+    factor count) and every post-burnin sweep's actual factor count is
+    checked against it.
 
     Returns a dict of stacked numpy arrays (``Beta``, ``Lambda``, ``Psi``,
     ``Delta``, ``Eta``, ``AlphaInd``, ``sigma``, each ``[num_samples,
@@ -150,7 +163,17 @@ def run_augmented_gibbs_sampler(
         params["Eta"] = updateEta(params, modelDims, modelData, rLHyperparams, dtype)
         params["AlphaInd"] = updateAlpha(params, rLHyperparams, dtype)
 
-        if mh_move_enabled:
+        # Only after burn-in: updateNf (below, transient-only) can change
+        # Eta/Lambda's factor count, but the proposal is frozen to a fixed
+        # dimensionality. A live run against a fresh, non-ledger dataset
+        # (never exercised before this) hit exactly this -- nf grew from
+        # 2 to 3 mid-burn-in. Post-burnin, updateNf never runs again, so
+        # nf is permanently stable once reached -- and ESS, the quantity
+        # this whole protocol's efficiency gate is about, is itself a
+        # post-burnin concept, so restricting the M-H move to this phase
+        # costs nothing relative to the preregistration's own scientific
+        # question.
+        if mh_move_enabled and n >= sample_burnin:
             nf_now = int(params["Eta"][0].shape[-1])
             if nf_now != expected_nf:
                 raise RuntimeError(
