@@ -251,10 +251,28 @@ class EtaLambdaFlowProposal(tf.keras.Model):
         """Explicit aggregation -- see the class docstring: Keras 3's
         default ``Model.trainable_variables`` silently excludes
         ``self.mades`` (``tf.Module``, not ``tf.keras.layers.Layer``
-        instances), which would leave the flow itself untrained."""
+        instances), which would leave the flow itself untrained.
+
+        Also stamps a missing ``overwrite_with_gradient`` attribute onto
+        each ``tf.Module``-native flow variable (defaulting to ``False``,
+        an ordinary variable needing no special handling -- the exact
+        default a Keras-native variable would already carry). Newer Keras
+        (e.g. 3.14, this repository's local development version) reads
+        this attribute via a safe ``getattr(..., False)`` and never
+        notices its absence; the older Keras bundled with LUMI's
+        ``tensorflow/2.16`` module accesses it directly
+        (``base_optimizer.py``'s ``_overwrite_variables_directly_with_gradients``)
+        and raises ``AttributeError`` on a raw, non-Keras-native
+        ``tf.Variable`` -- found when the first LUMI retraining attempt
+        after the ``trainable_variables`` fix above failed with exactly
+        that error. Stamping the attribute explicitly is a no-op on the
+        newer/lenient Keras and the actual fix on the older/strict one."""
         variables = list(self.encoder.trainable_variables)
         for made in self.mades:
-            variables.extend(made.trainable_variables)
+            for v in made.trainable_variables:
+                if not hasattr(v, "overwrite_with_gradient"):
+                    v.overwrite_with_gradient = False
+                variables.append(v)
         return variables
 
     @property
