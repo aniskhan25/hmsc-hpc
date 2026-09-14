@@ -58,12 +58,30 @@ class EtaLambdaContextEncoder(tf.keras.Model):
 
     Same site/species-tower DeepSets pattern as
     :class:`~pyhmsc.neural.importance_sampling.FixedEffectContextEncoder`
-    (mean-pooling only; no attention, positional embeddings, recurrence,
-    dropout, or batch normalization), reused because that pattern is
-    already validated mechanically in production
-    (``neural_hmsc_importance_sampling_v0_1``); this class differs only in
-    returning the pooled dataset-level vector directly instead of
-    broadcasting it back out per-species.
+    (mean-pooling; no attention, positional embeddings, recurrence, or
+    dropout), reused because that pattern is already validated
+    mechanically in production (``neural_hmsc_importance_sampling_v0_1``);
+    this class differs only in returning the pooled dataset-level vector
+    directly instead of broadcasting it back out per-species.
+
+    **A real fix, made after production training's loss plateaued far
+    above a trivial context-blind baseline (see
+    ``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_flat_loss_diagnosis_2026-09-14.md``).**
+    Directly probing this encoder found its output was a near-constant,
+    near-zero-magnitude vector regardless of input: mean-pooling over
+    ``100`` sites / ``30`` species, stacked on ``swish``-activated
+    ``Dense`` layers with no normalization, shrinks signal multiplicatively
+    at each stage (``swish(x) -> x/2`` near ``x=0``), so genuinely
+    different real datasets produced context vectors differing by only a
+    few percent of their own (tiny) norm -- the conditional MAF built on
+    top of this was, for practical purposes, unconditional. Layer
+    normalization (batch-independent, unlike batch normalization -- this
+    encoder is frequently called with a batch of ``1``, so batch
+    normalization would not even be well-defined) is added after each
+    pooling stage and on the final output specifically to counteract that
+    shrinkage and guarantee an informative, consistently-scaled context
+    vector regardless of how much the pooling stages would otherwise
+    shrink it.
     """
 
     def __init__(self, hidden_units: int = 64, **kwargs: object) -> None:
@@ -81,7 +99,10 @@ class EtaLambdaContextEncoder(tf.keras.Model):
                 tf.keras.layers.Dense(self.hidden_units, activation="swish"),
             ]
         )
+        self.site_pool_norm = tf.keras.layers.LayerNormalization()
+        self.species_pool_norm = tf.keras.layers.LayerNormalization()
         self.global_dense = tf.keras.layers.Dense(self.hidden_units, activation="swish")
+        self.output_norm = tf.keras.layers.LayerNormalization()
 
     def call(self, X: tf.Tensor, Y: tf.Tensor) -> tf.Tensor:
         """Encode ``(X, Y)`` into one dataset-level context vector.
@@ -104,7 +125,7 @@ class EtaLambdaContextEncoder(tf.keras.Model):
         site_richness = tf.reduce_mean(Y, axis=2, keepdims=True)
         site_features = tf.concat([X, site_richness], axis=-1)
         site_hidden = self.site_mlp(site_features)
-        site_context = tf.reduce_mean(site_hidden, axis=1)
+        site_context = self.site_pool_norm(tf.reduce_mean(site_hidden, axis=1))
 
         species_prevalence = tf.reduce_mean(Y, axis=1)
         covariate = X[..., 1] if X.shape[-1] > 1 else X[..., 0]
@@ -113,9 +134,11 @@ class EtaLambdaContextEncoder(tf.keras.Model):
         )
         species_raw = tf.stack([species_prevalence, cross_moment], axis=-1)
         species_hidden = self.species_mlp(species_raw)
-        species_pooled = tf.reduce_mean(species_hidden, axis=1)
+        species_pooled = self.species_pool_norm(tf.reduce_mean(species_hidden, axis=1))
 
-        return self.global_dense(tf.concat([site_context, species_pooled], axis=-1))
+        return self.output_norm(
+            self.global_dense(tf.concat([site_context, species_pooled], axis=-1))
+        )
 
 
 def eta_lambda_dim(n_sites: int, n_species: int, nf: int) -> int:
@@ -157,6 +180,29 @@ class EtaLambdaFlowProposal(tf.keras.Model):
     MAF-bijector construction (same reasoning: exact, cheap bidirectional
     sample/inverse/density), adapted to a single joint target and a single
     per-dataset (not per-species) context.
+
+    **A real bug, found after production training's loss plateaued far
+    above even a trivial context-blind baseline (see
+    ``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_flat_loss_diagnosis_2026-09-14.md``).**
+    ``tfp.bijectors.AutoregressiveNetwork`` is a ``tf.Module`` but *not* a
+    ``tf.keras.layers.Layer``. Keras 3's ``Model.trainable_variables``
+    only aggregates variables from registered Keras ``Layer`` instances,
+    so the ``4`` ``AutoregressiveNetwork``\\ s held in ``self.mades`` (a
+    plain Python list) were silently excluded from
+    ``proposal.trainable_variables`` -- confirmed directly:
+    ``len(proposal.trainable_variables) == 16`` (exactly
+    ``self.encoder``'s variable count) while
+    ``sum(len(m.trainable_variables) for m in self.mades) == 36`` more
+    variables existed, built, and genuinely trainable, but invisible to
+    the aggregated property every training script actually used for
+    ``tape.gradient``/``optimizer.apply_gradients``. **The flow itself was
+    never trained at all** -- only the context encoder ever received a
+    gradient update, which is why the loss plateaued regardless of
+    epochs, learning rate, gradient clipping, or network size: the
+    density-shaping parameters stayed frozen at their random
+    initialization throughout every production training run to date.
+    ``trainable_variables`` is overridden below to aggregate explicitly
+    rather than relying on Keras's automatic (Layer-only) discovery.
     """
 
     def __init__(
@@ -199,6 +245,26 @@ class EtaLambdaFlowProposal(tf.keras.Model):
             if step < len(self.mades) - 1:
                 bijectors.append(tfb.Permute(permutation=list(reversed(range(self.dim)))))
         self.flow_bijector = tfb.Chain(list(reversed(bijectors)))
+
+    @property
+    def trainable_variables(self) -> list:
+        """Explicit aggregation -- see the class docstring: Keras 3's
+        default ``Model.trainable_variables`` silently excludes
+        ``self.mades`` (``tf.Module``, not ``tf.keras.layers.Layer``
+        instances), which would leave the flow itself untrained."""
+        variables = list(self.encoder.trainable_variables)
+        for made in self.mades:
+            variables.extend(made.trainable_variables)
+        return variables
+
+    @property
+    def variables(self) -> list:
+        """See :attr:`trainable_variables` -- same Keras-3/``tf.Module``
+        gap applies to the non-trainable aggregation too."""
+        variables = list(self.encoder.variables)
+        for made in self.mades:
+            variables.extend(made.variables)
+        return variables
 
     def _conditional_kwargs(self, context: tf.Tensor) -> dict:
         return {name: {"conditional_input": context} for name in self._maf_names}
