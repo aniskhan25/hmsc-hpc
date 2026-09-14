@@ -45,7 +45,12 @@ N_FACTORS = 2
 
 # Non-ledger, below-one-million seeds, distinct from every seed already
 # used elsewhere in this protocol's non-ledger fixtures.
-DATASET_SEEDS = [601, 602, 603, 604]
+# More than the minimum needed: dataset 601 already confirmed (locally,
+# before this constant was widened) to fall back (nf settled at 4, not
+# 2, by end of burn-in) -- extra seeds give a real chance at enough
+# nf=2 datasets to characterize the acceptance rate meaningfully, not
+# just a best-effort guess.
+DATASET_SEEDS = [601, 602, 603, 604, 605, 606, 607, 608]
 
 HIDDEN_UNITS = 64
 N_AUTOREGRESSIVE_STEPS = 4
@@ -151,8 +156,21 @@ def main() -> None:
                 num_samples=CALIBRATION_SAMPLES, sample_burnin=CALIBRATION_TRANSIENT,
                 sample_thining=CALIBRATION_THIN,
                 proposal=proposal, context=context, expected_nf=N_FACTORS,
+                on_nf_mismatch="fallback_to_classical",
                 rng_seed=dataset_seed, dtype=np.float64, verbose=500,
             )
+            nf_mismatch = samples["nf_mismatch"]
+            if nf_mismatch is not None:
+                print(f"dataset {dataset_seed}: nf settled at {nf_mismatch} (expected {N_FACTORS}) "
+                      "by end of burn-in -- fell back to classical_gibbs, no M-H moves for this dataset. "
+                      "This is a real, expected outcome for some datasets (see the augmented sampler's "
+                      "own docstring), not an error.", flush=True)
+                report["datasets"].append({
+                    "dataset_seed": dataset_seed, "nf_mismatch": nf_mismatch, "n_mh_moves": 0,
+                })
+                args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+                continue
+
             mh_log = samples["mh_log"]
             accepted = np.array(mh_log["accepted"])
             log_ratios = np.array(mh_log["log_accept_ratio"])
@@ -166,6 +184,7 @@ def main() -> None:
                   f"(n={len(accepted)} post-burnin M-H moves)", flush=True)
             report["datasets"].append({
                 "dataset_seed": dataset_seed,
+                "nf_mismatch": None,
                 "n_mh_moves": len(accepted),
                 "acceptance_rate": acceptance_rate,
                 "log_accept_ratio_median": float(np.median(log_ratios)),
@@ -174,10 +193,14 @@ def main() -> None:
             })
             args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
-    rates = [d["acceptance_rate"] for d in report["datasets"]]
-    report["acceptance_rate_summary"] = {
-        "mean": float(np.mean(rates)), "min": float(np.min(rates)), "max": float(np.max(rates)),
-    }
+    rates = [d["acceptance_rate"] for d in report["datasets"] if d.get("nf_mismatch") is None]
+    n_nf_mismatch = sum(1 for d in report["datasets"] if d.get("nf_mismatch") is not None)
+    report["acceptance_rate_summary"] = (
+        {"mean": float(np.mean(rates)), "min": float(np.min(rates)), "max": float(np.max(rates)),
+         "n_datasets_used": len(rates), "n_datasets_nf_mismatch": n_nf_mismatch}
+        if rates else
+        {"mean": None, "min": None, "max": None, "n_datasets_used": 0, "n_datasets_nf_mismatch": n_nf_mismatch}
+    )
     report["explicit_non_claims"] = (
         "This stage characterizes the empirical acceptance-rate distribution only. "
         "It does not itself select a healthy-range threshold or score any Fixed "

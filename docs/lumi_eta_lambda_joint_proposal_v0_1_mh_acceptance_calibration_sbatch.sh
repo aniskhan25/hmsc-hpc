@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=06:00:00
+#SBATCH --time=10:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -18,9 +18,9 @@
 # @tf.function compilation), meaningfully slower per sweep than the
 # compiled classical sampler (measured ~48ms/sweep on a smaller 20-site/
 # 10-species local test). At full scope (100 sites/30 species) each of
-# the 4 calibration datasets runs 5000 sweeps (2000 transient + 3000
-# recorded); 6h gives large margin even at several times that per-sweep
-# rate.
+# the 8 calibration datasets runs 5000 sweeps (2000 transient + 3000
+# recorded), 40000 total; 10h gives large margin even at several times
+# that per-sweep rate.
 
 set -euo pipefail
 

@@ -106,6 +106,7 @@ def run_augmented_gibbs_sampler(
     proposal=None,
     context=None,
     expected_nf: int | None = None,
+    on_nf_mismatch: str = "raise",
     flag_update_beta_eta: bool = True,
     dtype=np.float64,
     rng_seed: int | None = None,
@@ -125,17 +126,37 @@ def run_augmented_gibbs_sampler(
     factor count) and every post-burnin sweep's actual factor count is
     checked against it.
 
+    ``on_nf_mismatch`` controls what happens if ``Eta``'s factor count is
+    not ``expected_nf`` once burn-in ends (a real, observed outcome for
+    some datasets -- ``updateNf``'s shrinkage-driven adaptation can
+    converge somewhere other than ``nfMin`` by the end of burn-in, not
+    just fluctuate transiently through it): ``"raise"`` (default) raises
+    immediately, matching the module's original strict safety check --
+    appropriate for ordinary-fixture/calibration work where an unexpected
+    factor count should stop and be investigated. ``"fallback_to_classical"``
+    instead disables the M-H move for the rest of this run (equivalent to
+    ``classical_gibbs`` from that point on) and records the mismatch in
+    the returned dict's ``nf_mismatch`` field -- appropriate for the real
+    Fixed Validation run, where a per-context factor-count mismatch is
+    handled the same way this protocol already handles any other
+    per-context ineligibility (excluded from that candidate's scoring on
+    that context, not a fatal error), not invented as a new exception to
+    the established pattern.
+
     Returns a dict of stacked numpy arrays (``Beta``, ``Lambda``, ``Psi``,
     ``Delta``, ``Eta``, ``AlphaInd``, ``sigma``, each ``[num_samples,
-    ...]`` for this scope's single random level) plus ``mh_log`` (present
-    only if ``proposal`` was given): per-sweep ``accepted`` (bool) and
-    ``log_accept_ratio`` (float) lists, one entry per sweep of the entire
-    run (transient included), for acceptance-rate diagnostics.
+    ...]`` for this scope's single random level) plus, if ``proposal`` was
+    given: ``mh_log`` (per-post-burnin-sweep ``accepted``/``log_accept_ratio``
+    lists, empty from the point of a fallback onward) and ``nf_mismatch``
+    (``None`` if never mismatched, else the actual factor count observed).
     """
+    if on_nf_mismatch not in {"raise", "fallback_to_classical"}:
+        raise ValueError(f"on_nf_mismatch must be 'raise' or 'fallback_to_classical', got {on_nf_mismatch!r}")
     if rng_seed is not None:
         tf.keras.utils.set_random_seed(rng_seed)
 
     mh_move_enabled = proposal is not None
+    nf_mismatch: int | None = None
     if mh_move_enabled and (context is None or expected_nf is None):
         raise ValueError("context and expected_nf are required when proposal is given")
 
@@ -176,12 +197,16 @@ def run_augmented_gibbs_sampler(
         if mh_move_enabled and n >= sample_burnin:
             nf_now = int(params["Eta"][0].shape[-1])
             if nf_now != expected_nf:
-                raise RuntimeError(
-                    f"sweep {n}: Eta's factor count is {nf_now}, expected {expected_nf} -- "
-                    "the joint proposal is frozen to a fixed dimensionality and cannot "
-                    "handle a factor-count change from updateNf. This scope was assumed, "
-                    "not guaranteed -- see the module docstring."
-                )
+                if on_nf_mismatch == "raise":
+                    raise RuntimeError(
+                        f"sweep {n}: Eta's factor count is {nf_now}, expected {expected_nf} -- "
+                        "the joint proposal is frozen to a fixed dimensionality and cannot "
+                        "handle a factor-count change from updateNf. This scope was assumed, "
+                        "not guaranteed -- see the module docstring."
+                    )
+                nf_mismatch = nf_now
+                mh_move_enabled = False  # fall back to classical_gibbs for the rest of this run
+        if mh_move_enabled and n >= sample_burnin:
             iWg_full = tf.constant(rLHyperparams[0]["iWg"], dtype=dtype)
             detWg_full = tf.constant(rLHyperparams[0]["detWg"], dtype=dtype)
             alpha_ind = params["AlphaInd"][0]
@@ -249,6 +274,7 @@ def run_augmented_gibbs_sampler(
             samples["sigma"].append(params["sigma"].numpy())
 
     stacked = {key: np.stack(value, axis=0) for key, value in samples.items()}
-    if mh_move_enabled:
+    if proposal is not None:
         stacked["mh_log"] = mh_log
+        stacked["nf_mismatch"] = nf_mismatch
     return stacked
