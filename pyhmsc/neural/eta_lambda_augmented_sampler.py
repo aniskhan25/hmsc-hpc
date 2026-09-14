@@ -1,0 +1,218 @@
+"""Augmented classical Gibbs sampler for
+``neural_hmsc_eta_lambda_joint_proposal_v0_1`` Fixed Validation
+(`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_fixed_validation_plan_2026-09-14.md`).
+
+No existing code runs a Metropolis-Hastings move for ``(Eta, Lambda)``
+inside a live, per-sweep-varying classical Gibbs loop -- Milestone 1a/1b's
+own tests and disposable gate used fixed/synthetic conditioning values,
+never a running sampler. Per this protocol's Non-Goals, none of
+``hmsc/gibbs_sampler.py`` or its named updaters (``updateBetaLambda``,
+``updateBetaEta``, ``updateEta``, ``updateAlpha``, ``updateLambdaPriors``,
+``updateSigma``, ``updateZ``, ``updateGammaV``, ``updateRhoInd``,
+``updateNf``) may be modified -- this module calls exactly those
+functions, in the same order ``hmsc.gibbs_sampler.GibbsSampler.sampling_routine``
+does, adding exactly one optional step. It deliberately does **not**
+reimplement that class's ``wRRR``/``BetaSel``/HMC branches: this
+protocol's Frozen Model Scope never uses random slopes, variable
+selection, or HMC updates, so including them would be untested,
+unnecessary surface area, not a faithfulness improvement.
+
+**Insertion point, justified from the preregistration's own text**: "The
+M-H accept/reject for the additional move uses Milestone 1a's oracle,
+evaluated at the *current* sweep's ``Beta``/``Z``/``Alpha``/``Psi``/``Delta``."
+``AlphaInd`` is a required conditioning input to
+``eta_lambda_exact_conditional_log_target`` (via ``iWg_at_alpha``/
+``detWg_at_alpha``, gathered at the current ``AlphaInd``), so the oracle
+cannot be evaluated until that sweep's ``updateAlpha`` has already run.
+The move is inserted **after ``updateAlpha``, before ``updateSigma``** --
+every value the oracle needs is current at that point, and inserting it
+there (rather than at the very end of the sweep) means that sweep's own
+``updateSigma`` draw uses the post-M-H ``Eta``/``Lambda``, consistent with
+how every other classical step already conditions on the freshest
+available state.
+
+The proposal's context (`(X, Y)`-only, static per dataset) is encoded
+once by the caller and passed in fixed for the whole run -- matching the
+Frozen Neural Representation section's independence-sampler design (no
+per-sweep re-encoding).
+
+A real, load-bearing safety check: the trained proposal is frozen to a
+fixed ``(Eta, Lambda)`` dimensionality (``nf=2`` for this protocol's
+scope), but this protocol's Frozen Model Scope allows ``updateNf`` to
+grow the factor count up to ``nfMax=4`` during burn-in (the model
+configuration used throughout this protocol sets only ``nf=2``, which
+``pyhmsc.compiler``/``pyhmsc.r_bridge`` default to ``nfMin=2, nfMax=4`` --
+confirmed by reading their source, not assumed). Every prior real run in
+this protocol happened to keep ``nf=2`` throughout (every loaded posterior
+array had consistent shape, no exception was ever raised), but that was
+never explicitly verified during sampling itself. This module raises
+immediately if ``Eta``'s factor count ever differs from what the supplied
+proposal expects, rather than silently proceeding with a shape mismatch
+or, worse, a silent broadcast.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import tensorflow as tf
+
+from hmsc.updaters.updateAlpha import updateAlpha
+from hmsc.updaters.updateBetaEta import updateBetaEta
+from hmsc.updaters.updateBetaLambda import updateBetaLambda
+from hmsc.updaters.updateEta import updateEta
+from hmsc.updaters.updateGammaV import updateGammaV
+from hmsc.updaters.updateLambdaPriors import updateLambdaPriors
+from hmsc.updaters.updateNf import updateNf
+from hmsc.updaters.updateRhoInd import updateRhoInd
+from hmsc.updaters.updateSigma import updateSigma
+from hmsc.updaters.updateZ import updateZ
+
+from pyhmsc.neural.eta_lambda_oracle import eta_lambda_exact_conditional_log_target
+from pyhmsc.neural.eta_lambda_joint_proposal import metropolis_hastings_joint_move
+
+
+def _copy_params(init_params: dict) -> dict:
+    """Shallow-copies the dict AND every list-valued entry (``Lambda``,
+    ``Psi``, ``Delta``, ``Eta``, ``AlphaInd``, ``BetaSel`` -- one list
+    entry per random level), so that mutating ``params["Lambda"][0] = ...``
+    during a sweep never mutates the caller's own ``init_params`` list
+    object (tensors themselves are immutable in TF; the risk is the outer
+    Python list being shared, not the tensor data)."""
+    return {key: (list(value) if isinstance(value, list) else value) for key, value in init_params.items()}
+
+
+def run_augmented_gibbs_sampler(
+    init_params: dict,
+    modelDims: dict,
+    modelData: dict,
+    priorHyperparams: dict,
+    rLHyperparams: list,
+    *,
+    num_samples: int,
+    sample_burnin: int,
+    sample_thining: int,
+    proposal=None,
+    context=None,
+    expected_nf: int | None = None,
+    flag_update_beta_eta: bool = True,
+    dtype=np.float64,
+    rng_seed: int | None = None,
+    verbose: int = 0,
+) -> dict:
+    """Runs ``num_samples`` post-burnin draws (``sample_burnin`` transient
+    sweeps, thinned by ``sample_thining``) of HMSC's classical Gibbs
+    sweep, for this protocol's frozen single-random-level scope.
+
+    If ``proposal`` is ``None``: exactly reproduces ``classical_gibbs``
+    (no additional move). If ``proposal`` is given (an
+    ``EtaLambdaFlowProposal``, trained or untrained -- ``context`` must
+    be its precomputed ``encode_context(X, Y)`` output), one M-H
+    ``(Eta, Lambda)`` move is inserted per sweep as described in the
+    module docstring; ``expected_nf`` must then be given (the joint
+    proposal's frozen factor count) and every sweep's actual factor
+    count is checked against it.
+
+    Returns a dict of stacked numpy arrays (``Beta``, ``Lambda``, ``Psi``,
+    ``Delta``, ``Eta``, ``AlphaInd``, ``sigma``, each ``[num_samples,
+    ...]`` for this scope's single random level) plus ``mh_log`` (present
+    only if ``proposal`` was given): per-sweep ``accepted`` (bool) and
+    ``log_accept_ratio`` (float) lists, one entry per sweep of the entire
+    run (transient included), for acceptance-rate diagnostics.
+    """
+    if rng_seed is not None:
+        tf.keras.utils.set_random_seed(rng_seed)
+
+    mh_move_enabled = proposal is not None
+    if mh_move_enabled and (context is None or expected_nf is None):
+        raise ValueError("context and expected_nf are required when proposal is given")
+
+    params = _copy_params(init_params)
+    params["Z"], params["iD"], params["poisson_omega"] = updateZ(params, modelData, rLHyperparams, dtype=dtype)
+
+    step_num = sample_burnin + num_samples * sample_thining
+    samples = {"Beta": [], "Lambda": [], "Psi": [], "Delta": [], "Eta": [], "AlphaInd": [], "sigma": []}
+    mh_log = {"accepted": [], "log_accept_ratio": []}
+    seed_counter = int(rng_seed) if rng_seed is not None else 0
+
+    for n in range(step_num):
+        params["Z"], params["iD"], params["poisson_omega"] = updateZ(params, modelData, rLHyperparams, dtype=dtype)
+
+        params["Beta"], params["Lambda"] = updateBetaLambda(params, modelData, priorHyperparams, rLHyperparams, dtype)
+
+        if flag_update_beta_eta:
+            params["Beta"], params["Eta"] = updateBetaEta(
+                params, modelDims, modelData, priorHyperparams, rLHyperparams, dtype
+            )
+
+        params["Gamma"], params["iV"] = updateGammaV(params, modelData, priorHyperparams, dtype)
+        params["rhoInd"] = updateRhoInd(params, modelData, priorHyperparams, dtype)
+        params["Psi"], params["Delta"] = updateLambdaPriors(params, rLHyperparams, dtype)
+        params["Eta"] = updateEta(params, modelDims, modelData, rLHyperparams, dtype)
+        params["AlphaInd"] = updateAlpha(params, rLHyperparams, dtype)
+
+        if mh_move_enabled:
+            nf_now = int(params["Eta"][0].shape[-1])
+            if nf_now != expected_nf:
+                raise RuntimeError(
+                    f"sweep {n}: Eta's factor count is {nf_now}, expected {expected_nf} -- "
+                    "the joint proposal is frozen to a fixed dimensionality and cannot "
+                    "handle a factor-count change from updateNf. This scope was assumed, "
+                    "not guaranteed -- see the module docstring."
+                )
+            iWg_full = tf.constant(rLHyperparams[0]["iWg"], dtype=dtype)
+            detWg_full = tf.constant(rLHyperparams[0]["detWg"], dtype=dtype)
+            alpha_ind = params["AlphaInd"][0]
+            iWg_at_alpha = tf.gather(iWg_full, alpha_ind)
+            detWg_at_alpha = tf.gather(detWg_full, alpha_ind)
+            Beta_sweep, Z_sweep, iD_sweep = params["Beta"], params["Z"], params["iD"]
+            Xeff_sweep = params["Xeff"]
+            Psi_sweep, Delta_sweep = params["Psi"][0], params["Delta"][0]
+
+            def target_log_prob_fn(
+                Eta_b, Lambda_b,
+                _Beta=Beta_sweep, _Z=Z_sweep, _iD=iD_sweep, _X=Xeff_sweep,
+                _iWg=iWg_at_alpha, _detWg=detWg_at_alpha, _Psi=Psi_sweep, _Delta=Delta_sweep,
+            ):
+                return eta_lambda_exact_conditional_log_target(
+                    Eta_b, Lambda_b, Beta=_Beta, Z=_Z, iD=_iD, X=_X,
+                    iWg_at_alpha=_iWg, detWg_at_alpha=_detWg, Psi=_Psi, Delta=_Delta,
+                )
+
+            Eta_current = params["Eta"][0][None, :, :]
+            Lambda_current = params["Lambda"][0][None, :, :]
+            seed_counter += 1
+            Eta_next, Lambda_next, accepted, log_accept_ratio = metropolis_hastings_joint_move(
+                Eta_current, Lambda_current,
+                context=context, proposal=proposal, target_log_prob_fn=target_log_prob_fn,
+                seed=seed_counter,
+            )
+            params["Eta"][0] = Eta_next[0]
+            params["Lambda"][0] = Lambda_next[0]
+            mh_log["accepted"].append(bool(accepted.numpy()))
+            mh_log["log_accept_ratio"].append(float(log_accept_ratio.numpy()))
+
+        params["sigma"] = updateSigma(params, modelDims, modelData, priorHyperparams, rLHyperparams, dtype)
+
+        if n < sample_burnin:
+            params["Lambda"], params["Psi"], params["Delta"], params["Eta"], params["AlphaInd"] = updateNf(
+                params, rLHyperparams, n, dtype
+            )
+
+        samInd = (n - sample_burnin + 1) // sample_thining - 1
+        if verbose and (n + 1) % verbose == 0:
+            tag = f"saving {samInd + 1}" if n >= sample_burnin else "transient"
+            print(f"sweep {n + 1}/{step_num} ({tag})", flush=True)
+
+        if n >= sample_burnin and (n - sample_burnin + 1) % sample_thining == 0:
+            samples["Beta"].append(params["Beta"].numpy())
+            samples["Lambda"].append(params["Lambda"][0].numpy())
+            samples["Psi"].append(params["Psi"][0].numpy())
+            samples["Delta"].append(params["Delta"][0].numpy())
+            samples["Eta"].append(params["Eta"][0].numpy())
+            samples["AlphaInd"].append(params["AlphaInd"][0].numpy())
+            samples["sigma"].append(params["sigma"].numpy())
+
+    stacked = {key: np.stack(value, axis=0) for key, value in samples.items()}
+    if mh_move_enabled:
+        stacked["mh_log"] = mh_log
+    return stacked
