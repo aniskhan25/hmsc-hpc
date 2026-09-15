@@ -37,19 +37,23 @@ Frozen Neural Representation section's independence-sampler design (no
 per-sweep re-encoding).
 
 A real, load-bearing safety check, and a real design consequence it led
-to: the trained proposal is frozen to a fixed ``(Eta, Lambda)``
-dimensionality (``nf=2`` for this protocol's scope), but this protocol's
-Frozen Model Scope allows ``updateNf`` to grow the factor count up to
-``nfMax=4`` **during burn-in only** (the model configuration used
-throughout this protocol sets only ``nf=2``, which
-``pyhmsc.compiler``/``pyhmsc.r_bridge`` default to ``nfMin=2, nfMax=4`` --
-confirmed by reading their source, not assumed). Every prior real run in
-this protocol happened to keep ``nf=2`` throughout post-burnin sampling
-(every loaded posterior array had consistent shape, no exception was ever
-raised), but that was never explicitly verified during sampling itself --
-and the first live run of this module against a genuinely fresh
-(non-ledger, from-scratch-initialized) dataset immediately found ``nf``
-growing to ``3`` mid-burn-in. Since ``updateNf`` only ever runs when
+to. The trained proposal is frozen to a fixed ``(Eta, Lambda)``
+dimensionality. This protocol originally froze that at ``nf=2`` and
+assumed classical HMSC's own ``updateNf`` shrinkage-driven adaptation
+(unconstrained up to ``nfMax=4`` by ``pyhmsc.compiler``/``pyhmsc.r_bridge``'s
+own defaults whenever only ``nf`` is set, confirmed by reading their
+source) would leave it there -- an assumption that was never actually
+verified and turned out to be wrong: direct inspection of every real
+production posterior file found **all of them** converged to ``nf=4``,
+not ``2`` (see
+``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_failure_2026-09-14.md``
+and the amendment that followed it). The protocol's frozen scope is now
+``nfMin=nfMax=4`` (pinned explicitly in model construction, not left to
+adaptation), which is what every caller of this module should now pass
+as ``expected_nf``. The safety check below remains in place -- and this
+module's very first live run against a genuinely fresh, non-ledger
+dataset is exactly what surfaced the mismatch that led to the amendment,
+so it is not a decorative check. Since ``updateNf`` only ever runs when
 ``n < sample_burnin`` (below), ``nf`` is permanently frozen once burn-in
 ends -- so **the M-H move is only inserted for ``n >= sample_burnin``**,
 never during burn-in/transient sweeps. This is not a loosening of

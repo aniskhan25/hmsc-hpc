@@ -41,16 +41,19 @@ from hmsc.utils.export_native_utils import load_native_params
 
 N_SITES = 100
 N_SPECIES = 30
-N_FACTORS = 2
+# Amended from 2 to 4 -- see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
+# This is exactly the value that produced the fallback this file's own
+# on_nf_mismatch handling was built for (datasets 601-603 all settled at
+# nf=4 against an nf=2 proposal) -- now that nfMin=nfMax=4 is pinned in
+# model construction below, nf cannot drift at all, so no dataset should
+# hit that fallback anymore; it remains as a real safety net, not the
+# expected path.
+N_FACTORS = 4
 
 # Non-ledger, below-one-million seeds, distinct from every seed already
 # used elsewhere in this protocol's non-ledger fixtures.
-# More than the minimum needed: dataset 601 already confirmed (locally,
-# before this constant was widened) to fall back (nf settled at 4, not
-# 2, by end of burn-in) -- extra seeds give a real chance at enough
-# nf=2 datasets to characterize the acceptance rate meaningfully, not
-# just a best-effort guess.
-DATASET_SEEDS = [601, 602, 603, 604, 605, 606, 607, 608]
+DATASET_SEEDS = [601, 602, 603, 604]
 
 HIDDEN_UNITS = 64
 N_AUTOREGRESSIVE_STEPS = 4
@@ -138,6 +141,7 @@ def main() -> None:
                     "plot": {
                         "column": "plot", "type": "spatial_full",
                         "coords": ["xcoord", "ycoord"], "nf": N_FACTORS,
+                        "nfMin": N_FACTORS, "nfMax": N_FACTORS,
                     }
                 },
             )

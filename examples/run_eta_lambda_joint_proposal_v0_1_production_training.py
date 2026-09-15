@@ -78,7 +78,15 @@ from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
 
 N_SITES = 100
 N_SPECIES = 30
-N_FACTORS = 2
+# Amended from 2 to 4 -- see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md:
+# every real production chain (288/288) converged to nf=4 under
+# classical HMSC's own unconstrained shrinkage-driven factor-count
+# adaptation, not the nf=2 this candidate was originally frozen to.
+# nfMin=nfMax=N_FACTORS is now pinned explicitly in model construction
+# (not left to the compiler's own nfMax=4 default) so a future scope
+# value can never again silently drift unnoticed.
+N_FACTORS = 4
 
 FULL_N_CONTEXTS = 72
 PRODUCTION_CONTEXT_SEEDS = list(range(840200001, 840200001 + FULL_N_CONTEXTS))
@@ -170,6 +178,8 @@ def _run_teacher_chains(
                 "type": "spatial_full",
                 "coords": ["xcoord", "ycoord"],
                 "nf": N_FACTORS,
+                "nfMin": N_FACTORS,
+                "nfMax": N_FACTORS,
             }
         },
     )
@@ -187,7 +197,20 @@ def _run_teacher_chains(
         )
         eta_chains.append(fit.eta_samples()[0])  # [draws, n_sites, nf]
         lambda_chains.append(fit.lambda_samples()[0])  # [draws, nf, n_species]
-    return np.stack(eta_chains, axis=0), np.stack(lambda_chains, axis=0)
+    eta_by_chain = np.stack(eta_chains, axis=0)
+    lambda_by_chain = np.stack(lambda_chains, axis=0)
+    # A real bug (see the nf-scope-amendment doc cited above) hid behind a
+    # reshape that silently "succeeded" on the wrong factor count instead
+    # of erroring -- never trust nf again without checking it directly
+    # against the data.
+    if eta_by_chain.shape[-1] != N_FACTORS or lambda_by_chain.shape[-2] != N_FACTORS:
+        raise RuntimeError(
+            f"Teacher chain factor count mismatch: Eta has {eta_by_chain.shape[-1]}, "
+            f"Lambda has {lambda_by_chain.shape[-2]}, expected N_FACTORS={N_FACTORS} "
+            "for all of them. Refusing to proceed with what would otherwise be a "
+            "silent pooling/reshape corruption."
+        )
+    return eta_by_chain, lambda_by_chain
 
 
 def _eligibility(eta_by_chain: np.ndarray, lambda_by_chain: np.ndarray) -> dict:
@@ -328,6 +351,16 @@ def main() -> None:
 
     rng = np.random.default_rng(SHUFFLE_SEED)
     for context in eligible_contexts:
+        # Derive the pooling shape from the data's own actual dimensions,
+        # not a separately-maintained constant -- reshape() does not
+        # error on a wrong-but-evenly-dividing target shape, it silently
+        # scrambles the data instead (this exact bug already happened
+        # once here with a hardcoded N_FACTORS; see the nf-scope-amendment
+        # doc). eta_by_chain/lambda_by_chain shapes were already verified
+        # against N_FACTORS in _run_teacher_chains, so this is now a
+        # true no-op assertion, not a silent trust.
+        assert context["eta_by_chain"].shape[-1] == N_FACTORS
+        assert context["lambda_by_chain"].shape[-2] == N_FACTORS
         pooled_eta = context["eta_by_chain"].reshape(-1, N_SITES, N_FACTORS)
         pooled_lambda = context["lambda_by_chain"].reshape(-1, N_FACTORS, N_SPECIES)
         context["pooled_eta"] = tf.constant(pooled_eta, dtype=tf.float32)

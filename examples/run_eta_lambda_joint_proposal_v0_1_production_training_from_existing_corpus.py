@@ -42,7 +42,13 @@ from pyhmsc.posterior import HmscFit
 
 N_SITES = 100
 N_SPECIES = 30
-N_FACTORS = 2
+# Amended from 2 to 4 -- see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
+# The real posterior.h5 files this script reads from job 21910928 were
+# never themselves corrupted -- only this script's own pooling reshape
+# (below, now shape-checked rather than trusted) silently scrambled them
+# by assuming nf=2 when the real data is nf=4.
+N_FACTORS = 4
 
 TEACHER_SAMPLES = 1000
 TEACHER_TRANSIENT = 60000
@@ -106,7 +112,16 @@ def _load_teacher_chains_from_disk(context_seed: int, n_chains: int, run_root: P
         fit = HmscFit.from_file(posterior_path)
         eta_chains.append(fit.eta_samples(level=0)[0])  # [draws, n_sites, nf]
         lambda_chains.append(fit.lambda_samples(level=0)[0])  # [draws, nf, n_species]
-    return np.stack(eta_chains, axis=0), np.stack(lambda_chains, axis=0)
+    eta_by_chain = np.stack(eta_chains, axis=0)
+    lambda_by_chain = np.stack(lambda_chains, axis=0)
+    if eta_by_chain.shape[-1] != N_FACTORS or lambda_by_chain.shape[-2] != N_FACTORS:
+        raise RuntimeError(
+            f"context {context_seed}: Eta has {eta_by_chain.shape[-1]} factors, Lambda "
+            f"has {lambda_by_chain.shape[-2]}, expected N_FACTORS={N_FACTORS} for both. "
+            "Refusing to proceed with what would otherwise be a silent pooling/reshape "
+            "corruption (see the nf-scope-amendment doc cited at the top of this file)."
+        )
+    return eta_by_chain, lambda_by_chain
 
 
 def _cosine_lr(step: int, total_steps: int) -> float:
@@ -199,6 +214,10 @@ def main() -> None:
             "finite": True,
             **recomputed,
         })
+        # Already shape-checked in _load_teacher_chains_from_disk; asserted
+        # again here at the point of use as a real (not decorative) guard.
+        assert eta_by_chain.shape[-1] == N_FACTORS
+        assert lambda_by_chain.shape[-2] == N_FACTORS
         pooled_eta = eta_by_chain.reshape(-1, N_SITES, N_FACTORS)
         pooled_lambda = lambda_by_chain.reshape(-1, N_FACTORS, N_SPECIES)
         eligible_contexts.append({

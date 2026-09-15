@@ -33,7 +33,11 @@ from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
 
 N_SITES = 100
 N_SPECIES = 30
-N_FACTORS = 2
+# Amended from 2 to 4 -- see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
+# nfMin=nfMax=N_FACTORS is pinned explicitly below (not left to the
+# compiler's own nfMax=4 default) matching that amendment.
+N_FACTORS = 4
 N_CHAINS = 8
 
 # Non-ledger, below-one-million seeds, distinct from every seed already
@@ -84,6 +88,7 @@ def main() -> None:
             "plot": {
                 "column": "plot", "type": "spatial_full",
                 "coords": ["xcoord", "ycoord"], "nf": N_FACTORS,
+                "nfMin": N_FACTORS, "nfMax": N_FACTORS,
             }
         },
     )
@@ -116,6 +121,12 @@ def main() -> None:
             )
             eta = fit.eta_samples()[0]
             lam = fit.lambda_samples()[0]
+            if eta.shape[-1] != N_FACTORS or lam.shape[-2] != N_FACTORS:
+                raise RuntimeError(
+                    f"chain {chain_index} (seed {chain_seed}): Eta has {eta.shape[-1]} factors, "
+                    f"Lambda has {lam.shape[-2]}, expected N_FACTORS={N_FACTORS} for both -- "
+                    "nfMin/nfMax pinning did not hold as expected."
+                )
             induced_means.append(_induced_effect_posterior_mean(eta, lam))
             print(f"  chain {chain_index} (seed {chain_seed}) done ({time.time()-t0:.1f}s elapsed)", flush=True)
         wall_clock = time.time() - t0
