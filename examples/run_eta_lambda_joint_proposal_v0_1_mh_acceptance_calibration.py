@@ -41,14 +41,21 @@ from hmsc.utils.export_native_utils import load_native_params
 
 N_SITES = 100
 N_SPECIES = 30
-# Amended from 2 to 4 -- see
+# SIMULATOR_N_FACTORS: the true, ground-truth generative factor count
+# (kept at 2, this protocol's original simulated-data convention),
+# distinct from N_FACTORS below (the classical inference model's nf,
+# which converges to 4 regardless) -- see
 # docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
-# This is exactly the value that produced the fallback this file's own
-# on_nf_mismatch handling was built for (datasets 601-603 all settled at
-# nf=4 against an nf=2 proposal) -- now that nfMin=nfMax=4 is pinned in
-# model construction below, nf cannot drift at all, so no dataset should
-# hit that fallback anymore; it remains as a real safety net, not the
-# expected path.
+# Conflating the two was a real mistake caught while retraining the
+# production checkpoint.
+SIMULATOR_N_FACTORS = 2
+
+# Amended from 2 to 4. This is exactly the value that produced the
+# fallback this file's own on_nf_mismatch handling was built for
+# (datasets 601-603 all settled at nf=4 against an nf=2 proposal) -- now
+# that nfMin=nfMax=4 is pinned in model construction below, nf cannot
+# drift at all, so no dataset should hit that fallback anymore; it
+# remains as a real safety net, not the expected path.
 N_FACTORS = 4
 
 # Non-ledger, below-one-million seeds, distinct from every seed already
@@ -130,7 +137,7 @@ def main() -> None:
 
     for dataset_seed in DATASET_SEEDS:
         dataset = simulate_spatial_latent_effect_dataset(
-            n_sites=N_SITES, n_species=N_SPECIES, n_factors=N_FACTORS,
+            n_sites=N_SITES, n_species=N_SPECIES, n_factors=SIMULATOR_N_FACTORS,
             distribution="probit", seed=dataset_seed,
         )
         with TemporaryDirectory() as tmp:

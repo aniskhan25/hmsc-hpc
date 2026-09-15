@@ -33,10 +33,18 @@ from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
 
 N_SITES = 100
 N_SPECIES = 30
-# Amended from 2 to 4 -- see
-# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
-# nfMin=nfMax=N_FACTORS is pinned explicitly below (not left to the
-# compiler's own nfMax=4 default) matching that amendment.
+# SIMULATOR_N_FACTORS: the true, ground-truth generative factor count
+# (kept at 2, this protocol's original simulated-data convention) is a
+# different thing from N_FACTORS below (the classical inference model's
+# nf, which converges to 4 regardless of the true generative value) --
+# see docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
+# Conflating the two was a real mistake caught while retraining the
+# production checkpoint (a fingerprint check against already-real data
+# failed immediately) -- kept separate here too for consistency even
+# though this script's own dataset has no prior fingerprint to match.
+SIMULATOR_N_FACTORS = 2
+# Amended from 2 to 4: nfMin=nfMax=N_FACTORS is pinned explicitly below
+# (not left to the compiler's own nfMax=4 default).
 N_FACTORS = 4
 N_CHAINS = 8
 
@@ -78,7 +86,7 @@ def _parse_args() -> argparse.Namespace:
 def main() -> None:
     args = _parse_args()
     dataset = simulate_spatial_latent_effect_dataset(
-        n_sites=N_SITES, n_species=N_SPECIES, n_factors=N_FACTORS,
+        n_sites=N_SITES, n_species=N_SPECIES, n_factors=SIMULATOR_N_FACTORS,
         distribution="probit", seed=DATASET_SEED,
     )
     model = HmscModel(

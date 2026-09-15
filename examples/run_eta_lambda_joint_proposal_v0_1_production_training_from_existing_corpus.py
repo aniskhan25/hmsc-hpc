@@ -42,12 +42,23 @@ from pyhmsc.posterior import HmscFit
 
 N_SITES = 100
 N_SPECIES = 30
-# Amended from 2 to 4 -- see
-# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md.
-# The real posterior.h5 files this script reads from job 21910928 were
-# never themselves corrupted -- only this script's own pooling reshape
-# (below, now shape-checked rather than trusted) silently scrambled them
-# by assuming nf=2 when the real data is nf=4.
+# SIMULATOR_N_FACTORS is the *true*, ground-truth factor count used to
+# generate each dataset's (X, Y) -- must stay at 2 to reproduce the exact
+# same (X, Y) already used to generate the real posterior.h5 files this
+# script reads (the simulator draws Eta/Lambda from the same seeded RNG
+# stream before X/Y, so changing n_factors shifts X/Y too). Confirmed the
+# hard way: an early version of this fix used N_FACTORS=4 here and every
+# fingerprint check failed immediately.
+SIMULATOR_N_FACTORS = 2
+
+# N_FACTORS is the *inference* factor count classical HMSC's own
+# posterior inference actually converges to at this scope (see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md)
+# -- amended from 2 to 4. The real posterior.h5 files this script reads
+# from job 21910928 were never themselves corrupted -- only this
+# script's own pooling reshape (below, now shape-checked rather than
+# trusted) silently scrambled them by assuming nf=2 when the real data
+# is nf=4.
 N_FACTORS = 4
 
 TEACHER_SAMPLES = 1000
@@ -185,7 +196,7 @@ def main() -> None:
         teacher_seeds = record["teacher_seeds"]
 
         dataset = simulate_spatial_latent_effect_dataset(
-            n_sites=N_SITES, n_species=N_SPECIES, n_factors=N_FACTORS,
+            n_sites=N_SITES, n_species=N_SPECIES, n_factors=SIMULATOR_N_FACTORS,
             distribution="probit", seed=context_seed,
         )
         fingerprint = _array_sha256(dataset.X.to_numpy(), dataset.Y.to_numpy())

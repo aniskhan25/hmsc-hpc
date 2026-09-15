@@ -78,14 +78,26 @@ from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
 
 N_SITES = 100
 N_SPECIES = 30
-# Amended from 2 to 4 -- see
-# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md:
-# every real production chain (288/288) converged to nf=4 under
-# classical HMSC's own unconstrained shrinkage-driven factor-count
-# adaptation, not the nf=2 this candidate was originally frozen to.
-# nfMin=nfMax=N_FACTORS is now pinned explicitly in model construction
-# (not left to the compiler's own nfMax=4 default) so a future scope
-# value can never again silently drift unnoticed.
+# SIMULATOR_N_FACTORS is the *true*, ground-truth factor count used to
+# generate each dataset's (X, Y) -- unchanged at 2, since the real teacher
+# draws already on disk were generated from data simulated at this value;
+# changing it would regenerate different (X, Y) for the same seed (the
+# simulator draws Eta/Lambda from the same seeded RNG stream before X/Y,
+# so changing n_factors shifts everything downstream) and break every
+# fingerprint check against the existing real data -- confirmed the hard
+# way: an early version of this fix used N_FACTORS for both roles and
+# every fingerprint check failed immediately.
+#
+# N_FACTORS is the *inference* factor count -- classical HMSC's own
+# posterior inference, unconstrained, converges to nf=4 at this scope
+# regardless of the true generative nf=2 (see
+# docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_nf_scope_amendment_2026-09-15.md).
+# This is what the classical model's nfMin/nfMax and the neural
+# candidate's own architecture dimensionality must match -- amended from
+# 2 to 4. nfMin=nfMax=N_FACTORS is pinned explicitly in model
+# construction (not left to the compiler's own nfMax=4 default) so a
+# future scope value can never again silently drift unnoticed.
+SIMULATOR_N_FACTORS = 2
 N_FACTORS = 4
 
 FULL_N_CONTEXTS = 72
@@ -145,7 +157,7 @@ def _generate_production_corpus(n_contexts: int) -> list[dict]:
         dataset = simulate_spatial_latent_effect_dataset(
             n_sites=N_SITES,
             n_species=N_SPECIES,
-            n_factors=N_FACTORS,
+            n_factors=SIMULATOR_N_FACTORS,
             distribution="probit",
             seed=context_seed,
         )
