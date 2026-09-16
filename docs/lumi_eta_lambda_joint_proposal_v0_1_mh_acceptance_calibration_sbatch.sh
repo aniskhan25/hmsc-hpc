@@ -31,7 +31,7 @@ USER_WORK="${USER_WORK:-/scratch/${PROJECT_ID}/anisrahm}"
 VENV="${VENV:-${USER_WORK}/venvs/hmsc_tf_env}"
 PYTHON="${PYTHON:-${VENV}/bin/python3}"
 REPO_DIR="${SLURM_SUBMIT_DIR:-$PWD}"
-CHECKPOINT_PATH="${CHECKPOINT_PATH:-${USER_WORK}/hmsc-hpc-runs/eta_lambda_joint_proposal_v0_1_production_training_from_existing_corpus_22037449/checkpoint/eta_lambda_joint_proposal_v0_1_production-1}"
+CHECKPOINT_PATH="${CHECKPOINT_PATH:-${USER_WORK}/hmsc-hpc-runs/eta_lambda_joint_proposal_v0_1_production_training_from_existing_corpus_22081149/checkpoint/eta_lambda_joint_proposal_v0_1_production-1}"
 RUN_NAME="${RUN_NAME:-eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration_${SLURM_JOB_ID:-manual}}"
 RUN_ROOT="${RUN_ROOT:-${USER_WORK}/hmsc-hpc-runs/${RUN_NAME}}"
 
