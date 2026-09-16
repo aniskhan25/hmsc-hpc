@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=05:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -25,8 +25,14 @@
 # acceptance rate), and DATASET_SEEDS is now overridable so each dataset
 # runs as its own job submitted in parallel (see the loop this script is
 # normally launched from), instead of one job running all 4 datasets
-# sequentially. 1500 sweeps * 7.2s/sweep ~= 3h; 5h gives real margin for
-# one dataset.
+# sequentially. Even so, a first parallel attempt at all 4 (jobs
+# 22096814-22096817) still timed out at 5h, each stuck at exactly
+# "1000/1500" -- since progress only printed every 500 sweeps at the
+# time, the true position at kill time could have been anywhere up to
+# just short of 1500 (verbose tightened to 100 since, for a clearer read
+# if this needs adjusting again). 8h gives real margin either way
+# without cutting the sweep budget further on a possibly-misleading
+# signal.
 
 set -euo pipefail
 

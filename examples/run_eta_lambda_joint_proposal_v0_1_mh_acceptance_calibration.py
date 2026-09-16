@@ -188,7 +188,7 @@ def main() -> None:
                 sample_thining=CALIBRATION_THIN,
                 proposal=proposal, context=context, expected_nf=N_FACTORS,
                 on_nf_mismatch="fallback_to_classical",
-                rng_seed=dataset_seed, dtype=np.float64, verbose=500,
+                rng_seed=dataset_seed, dtype=np.float64, verbose=100,
             )
             nf_mismatch = samples["nf_mismatch"]
             if nf_mismatch is not None:
