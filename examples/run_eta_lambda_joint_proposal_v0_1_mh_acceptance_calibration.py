@@ -59,22 +59,38 @@ SIMULATOR_N_FACTORS = 2
 N_FACTORS = 4
 
 # Non-ledger, below-one-million seeds, distinct from every seed already
-# used elsewhere in this protocol's non-ledger fixtures.
+# used elsewhere in this protocol's non-ledger fixtures. Overridable via
+# --dataset-seeds so each dataset can run as its own parallel LUMI job --
+# see the note on CALIBRATION_TRANSIENT/CALIBRATION_SAMPLES below on why
+# that turned out to matter in practice, not just in principle.
 DATASET_SEEDS = [601, 602, 603, 604]
 
 HIDDEN_UNITS = 64
 N_AUTOREGRESSIVE_STEPS = 4
 MADE_HIDDEN_UNITS = (64, 64)
 
-CALIBRATION_TRANSIENT = 2000
+# A first real LUMI attempt at nf=2's scale (burnin=2000, recorded=3000)
+# measured ~48ms/sweep locally at a smaller 20-site/10-species scope; at
+# the real nf=4, 100-site/30-species scope, LUMI itself measured
+# ~7.2s/sweep instead (only 3000/5000 sweeps of dataset 601 completed in
+# a full 6h job before timing out) -- roughly 150x slower than the
+# smaller local test, from the combination of real scope size and nf=4's
+# doubled joint-state dimension. Cut down accordingly: 1000 recorded
+# post-burnin M-H moves already gives a binomial standard error of
+# ~1.6% on the acceptance rate at p=0.5, more than sufficient precision
+# for calibrating a healthy range, without needing thousands of moves.
+CALIBRATION_TRANSIENT = 500
 CALIBRATION_THIN = 1
-CALIBRATION_SAMPLES = 3000  # sweeps whose M-H accept/reject is recorded, post-transient
+CALIBRATION_SAMPLES = 1000  # sweeps whose M-H accept/reject is recorded, post-transient
 
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint-path", type=str, required=True,
                          help="Path to the trained EtaLambdaFlowProposal checkpoint prefix.")
+    parser.add_argument("--dataset-seeds", type=str, default=None,
+                         help="Comma-separated override for DATASET_SEEDS (e.g. a single seed, "
+                              "to let each dataset run as its own parallel job).")
     parser.add_argument("--report", type=Path,
                          default=Path("docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration_2026-09-14.json"))
     return parser.parse_args()
@@ -124,18 +140,22 @@ def main() -> None:
     print(f"restored checkpoint from {args.checkpoint_path} "
           f"(mades[0] checksum {made_checksum_before:.4f} -> {made_checksum_after:.4f}, confirmed changed)", flush=True)
 
+    dataset_seeds = (
+        [int(s) for s in args.dataset_seeds.split(",")] if args.dataset_seeds else DATASET_SEEDS
+    )
+
     report = {
         "protocol": "neural_hmsc_eta_lambda_joint_proposal_v0_1",
         "stage": "mh_acceptance_calibration",
         "checkpoint_path": args.checkpoint_path,
-        "dataset_seeds": DATASET_SEEDS,
+        "dataset_seeds": dataset_seeds,
         "calibration_transient": CALIBRATION_TRANSIENT,
         "calibration_thin": CALIBRATION_THIN,
         "calibration_samples": CALIBRATION_SAMPLES,
         "datasets": [],
     }
 
-    for dataset_seed in DATASET_SEEDS:
+    for dataset_seed in dataset_seeds:
         dataset = simulate_spatial_latent_effect_dataset(
             n_sites=N_SITES, n_species=N_SPECIES, n_factors=SIMULATOR_N_FACTORS,
             distribution="probit", seed=dataset_seed,

@@ -5,24 +5,28 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=06:00:00
+#SBATCH --time=05:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
 # M-H healthy-acceptance-range calibration, Fixed Validation stage 3
 # (docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_fixed_validation_plan_2026-09-14.md).
 # Non-ledger seeds only -- no seed from the sealed 840M block is opened.
-# Uses the actual trained checkpoint from job 22037449.
+# Uses the actual trained nf=4 checkpoint from job 22081149.
 #
-# Time budget: the augmented-sampler harness runs eagerly (no
-# @tf.function compilation), meaningfully slower per sweep than the
-# compiled classical sampler (measured ~48ms/sweep on a smaller 20-site/
-# 10-species local test). At full scope (100 sites/30 species) each of
-# the 4 calibration datasets runs 5000 sweeps (2000 transient + 3000
-# recorded), 20000 total; 6h gives large margin even at several times
-# that per-sweep rate. Back to 4 datasets (from 8) now that
-# nfMin=nfMax=4 is pinned in model construction, so the nf-mismatch
-# fallback that motivated widening to 8 should no longer trigger.
+# Time budget, corrected from a real measurement, not an estimate: a
+# first attempt at the real nf=4/100-site/30-species scope (job
+# 22087333) measured ~7.2s/sweep -- only 3000/5000 sweeps of a single
+# dataset completed in a full 6h budget before timing out, ~150x slower
+# than an earlier local estimate (~48ms/sweep) taken at a smaller
+# 20-site/10-species scope with nf=2. Two changes in response: the
+# per-dataset sweep budget was cut to 1500 (500 transient + 1000
+# recorded -- still enough for a ~1.6% binomial standard error on the
+# acceptance rate), and DATASET_SEEDS is now overridable so each dataset
+# runs as its own job submitted in parallel (see the loop this script is
+# normally launched from), instead of one job running all 4 datasets
+# sequentially. 1500 sweeps * 7.2s/sweep ~= 3h; 5h gives real margin for
+# one dataset.
 
 set -euo pipefail
 
@@ -32,6 +36,7 @@ VENV="${VENV:-${USER_WORK}/venvs/hmsc_tf_env}"
 PYTHON="${PYTHON:-${VENV}/bin/python3}"
 REPO_DIR="${SLURM_SUBMIT_DIR:-$PWD}"
 CHECKPOINT_PATH="${CHECKPOINT_PATH:-${USER_WORK}/hmsc-hpc-runs/eta_lambda_joint_proposal_v0_1_production_training_from_existing_corpus_22081149/checkpoint/eta_lambda_joint_proposal_v0_1_production-1}"
+DATASET_SEEDS="${DATASET_SEEDS:-}"
 RUN_NAME="${RUN_NAME:-eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration_${SLURM_JOB_ID:-manual}}"
 RUN_ROOT="${RUN_ROOT:-${USER_WORK}/hmsc-hpc-runs/${RUN_NAME}}"
 
@@ -49,13 +54,21 @@ export XDG_CACHE_HOME="${RUN_ROOT}.cache"
 
 echo "Repository: ${REPO_DIR}"
 echo "Checkpoint: ${CHECKPOINT_PATH}"
-echo "Non-ledger seeds only: datasets 601-604 -- no 840M seed opened."
+echo "Dataset seeds override: ${DATASET_SEEDS:-<none, using script default>}"
+echo "Non-ledger seeds only -- no 840M seed opened."
 "${PYTHON}" -c "import tensorflow as tf; print('TensorFlow:', tf.__version__)"
 
 SECONDS=0
-"${PYTHON}" examples/run_eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration.py \
-  --checkpoint-path "${CHECKPOINT_PATH}" \
-  --report "${RUN_ROOT}.report.json"
+if [[ -n "${DATASET_SEEDS}" ]]; then
+  "${PYTHON}" examples/run_eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration.py \
+    --checkpoint-path "${CHECKPOINT_PATH}" \
+    --dataset-seeds "${DATASET_SEEDS}" \
+    --report "${RUN_ROOT}.report.json"
+else
+  "${PYTHON}" examples/run_eta_lambda_joint_proposal_v0_1_mh_acceptance_calibration.py \
+    --checkpoint-path "${CHECKPOINT_PATH}" \
+    --report "${RUN_ROOT}.report.json"
+fi
 
 printf 'wall_time_seconds=%s\n' "${SECONDS}" | tee "${RUN_ROOT}.wall_time.txt"
 echo "M-H acceptance calibration completed"
