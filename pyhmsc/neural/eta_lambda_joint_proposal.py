@@ -104,7 +104,7 @@ class EtaLambdaContextEncoder(tf.keras.Model):
         self.global_dense = tf.keras.layers.Dense(self.hidden_units, activation="swish")
         self.output_norm = tf.keras.layers.LayerNormalization()
 
-    def call(self, X: tf.Tensor, Y: tf.Tensor) -> tf.Tensor:
+    def call(self, X: tf.Tensor, Y: tf.Tensor, factor_scale: tf.Tensor | None = None) -> tf.Tensor:
         """Encode ``(X, Y)`` into one dataset-level context vector.
 
         Parameters
@@ -113,10 +113,19 @@ class EtaLambdaContextEncoder(tf.keras.Model):
             Design matrix shaped ``[batch, n_sites, n_covariates]``.
         Y:
             Binary response shaped ``[batch, n_sites, n_species]``.
-
-        Returns
-        -------
-        Context shaped ``[batch, hidden_units]``.
+        factor_scale:
+            Optional ``[batch, 1]`` extra conditioning input, added for
+            the per-factor block redesign
+            (``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_block_redesign_preregistration_2026-09-17.md``):
+            a single shared proposal serves all ``nf`` factors, so it
+            needs to know *which* factor's spatial-scale prior applies
+            to the block currently being proposed -- the normalized
+            ``AlphaInd[h]`` index (the one piece of per-factor-varying
+            information the prior itself depends on), not an arbitrary
+            addition. ``None`` (the original, closed Milestone 1 joint
+            design's calling convention) omits it entirely -- an encoder
+            instance is used consistently in one mode or the other for
+            its whole lifetime, never mixed.
         """
         X = tf.cast(X, tf.float32)
         Y = tf.cast(Y, tf.float32)
@@ -136,9 +145,10 @@ class EtaLambdaContextEncoder(tf.keras.Model):
         species_hidden = self.species_mlp(species_raw)
         species_pooled = self.species_pool_norm(tf.reduce_mean(species_hidden, axis=1))
 
-        return self.output_norm(
-            self.global_dense(tf.concat([site_context, species_pooled], axis=-1))
-        )
+        pooled = [site_context, species_pooled]
+        if factor_scale is not None:
+            pooled.append(tf.cast(factor_scale, tf.float32))
+        return self.output_norm(self.global_dense(tf.concat(pooled, axis=-1)))
 
 
 def eta_lambda_dim(n_sites: int, n_species: int, nf: int) -> int:
@@ -290,13 +300,16 @@ class EtaLambdaFlowProposal(tf.keras.Model):
     def _base_distribution(self) -> tfd.Distribution:
         return tfd.Sample(tfd.Normal(loc=tf.zeros([], dtype=tf.float32), scale=1.0), sample_shape=[self.dim])
 
-    def encode_context(self, X: tf.Tensor, Y: tf.Tensor) -> tf.Tensor:
+    def encode_context(
+        self, X: tf.Tensor, Y: tf.Tensor, factor_scale: tf.Tensor | None = None
+    ) -> tf.Tensor:
         """``X``, ``Y`` carry a single leading batch element; returns
         ``[1, hidden_units]`` (kept batched, unlike
         ``FixedEffectFlowProposal.encode_context``'s squeeze, since this
         context is reused directly as a MAF conditional input which
-        expects a batch dimension)."""
-        return self.encoder(X, Y)
+        expects a batch dimension). ``factor_scale``: see
+        :meth:`EtaLambdaContextEncoder.call`."""
+        return self.encoder(X, Y, factor_scale=factor_scale)
 
     def sample_from_context(
         self, context: tf.Tensor, n_draws: int, seed: int | None = None
