@@ -34,7 +34,17 @@ available state.
 The proposal's context (`(X, Y)`-only, static per dataset) is encoded
 once by the caller and passed in fixed for the whole run -- matching the
 Frozen Neural Representation section's independence-sampler design (no
-per-sweep re-encoding).
+per-sweep re-encoding). This applies to ``move_mode="joint"`` (Milestone
+1's original design) only. ``move_mode="per_factor"`` (the one permitted
+redesign attempt, see
+`docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_block_redesign_preregistration_2026-09-17.md`)
+conditions the shared per-factor proposal on `(X, Y, AlphaInd[h])`, and
+`AlphaInd[h]` is itself a per-sweep MCMC state, not a fixed dataset
+property -- so in that mode this module re-encodes context internally,
+once per factor per sweep, from raw `X_tensor`/`Y_tensor` passed in by
+the caller. Only the small DeepSets encoder re-runs on each
+re-encoding; the flow itself is still evaluated exactly once per move,
+same as `"joint"` mode.
 
 A real, load-bearing safety check, and a real design consequence it led
 to. The trained proposal is frozen to a fixed ``(Eta, Lambda)``
@@ -87,6 +97,21 @@ from pyhmsc.neural.eta_lambda_oracle import eta_lambda_exact_conditional_log_tar
 from pyhmsc.neural.eta_lambda_joint_proposal import metropolis_hastings_joint_move
 
 
+def _residualize_for_factor(Z: tf.Tensor, Eta: tf.Tensor, Lambda: tf.Tensor, h: int) -> tf.Tensor:
+    """``R_h := Z - sum_{h' != h} Eta[:, h'] (x) Lambda[h', :]`` -- the
+    per-factor block redesign's residual (see
+    ``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_block_redesign_preregistration_2026-09-17.md``).
+    ``X @ Beta`` is deliberately NOT subtracted here: this residual feeds
+    ``eta_lambda_exact_conditional_log_target`` as its ``Z`` argument,
+    which subtracts its own ``LFix = X @ Beta`` internally using the
+    real, unchanged ``Beta`` -- subtracting it here too would
+    double-subtract it. ``Eta``: ``[n_sites, nf]``. ``Lambda``: ``[nf,
+    n_species]``. ``Z``: ``[n_sites, n_species]``."""
+    full_random_effect = tf.matmul(Eta, Lambda)
+    this_factor_effect = tf.matmul(Eta[:, h:h + 1], Lambda[h:h + 1, :])
+    return Z - (full_random_effect - this_factor_effect)
+
+
 def _copy_params(init_params: dict) -> dict:
     """Shallow-copies the dict AND every list-valued entry (``Lambda``,
     ``Psi``, ``Delta``, ``Eta``, ``AlphaInd``, ``BetaSel`` -- one list
@@ -115,6 +140,9 @@ def run_augmented_gibbs_sampler(
     dtype=np.float64,
     rng_seed: int | None = None,
     verbose: int = 0,
+    move_mode: str = "joint",
+    X_tensor=None,
+    Y_tensor=None,
 ) -> dict:
     """Runs ``num_samples`` post-burnin draws (``sample_burnin`` transient
     sweeps, thinned by ``sample_thining``) of HMSC's classical Gibbs
@@ -122,13 +150,41 @@ def run_augmented_gibbs_sampler(
 
     If ``proposal`` is ``None``: exactly reproduces ``classical_gibbs``
     (no additional move). If ``proposal`` is given (an
-    ``EtaLambdaFlowProposal``, trained or untrained -- ``context`` must
-    be its precomputed ``encode_context(X, Y)`` output), one M-H
-    ``(Eta, Lambda)`` move is inserted per **post-burnin** sweep
+    ``EtaLambdaFlowProposal``, trained or untrained), one or more M-H
+    ``(Eta, Lambda)`` moves are inserted per **post-burnin** sweep
     (``n >= sample_burnin``) as described in the module docstring;
     ``expected_nf`` must then be given (the joint proposal's frozen
     factor count) and every post-burnin sweep's actual factor count is
     checked against it.
+
+    ``move_mode`` selects which redesign this call runs:
+
+    - ``"joint"`` (default, Milestone 1's original design): one
+      ``520``-dimensional move per sweep proposing all of ``(Eta,
+      Lambda)`` at once. ``context`` must be given (the proposal's
+      precomputed, static ``encode_context(X, Y)`` output -- ``(X,
+      Y)``-only conditioning, encoded once by the caller for the whole
+      run, matching the Frozen Neural Representation section's
+      independence-sampler design).
+    - ``"per_factor"`` (the one permitted redesign attempt, see
+      ``docs/neural_hmsc_eta_lambda_joint_proposal_v0_1_block_redesign_preregistration_2026-09-17.md``):
+      ``expected_nf`` sequential ``130``-dimensional moves per sweep,
+      one per factor, each conditioned on that factor's residualized
+      target (holding every other factor fixed at its current value --
+      an exact, not approximated, reduction of the same joint target,
+      per the preregistration's derivation) and proposed by the same
+      shared proposal, re-conditioned on ``(X, Y, AlphaInd[h])`` fresh
+      every sweep. ``AlphaInd[h]`` is a per-sweep-varying MCMC state
+      (unlike ``(X, Y)``), so unlike ``"joint"``'s single static
+      ``context``, this mode requires ``X_tensor``/``Y_tensor`` instead
+      of a precomputed ``context``, and re-encodes context internally,
+      once per factor per sweep (cheap: only the small DeepSets encoder
+      re-runs, not the flow itself, which is still evaluated exactly
+      once per move as before). Each factor's accepted/rejected move
+      updates that factor's slice of ``Eta``/``Lambda`` in place before
+      the next factor's move is attempted, matching how the classical
+      sampler's own blocked updates always condition on the freshest
+      available state.
 
     ``on_nf_mismatch`` controls what happens if ``Eta``'s factor count is
     not ``expected_nf`` once burn-in ends (a real, observed outcome for
@@ -150,26 +206,36 @@ def run_augmented_gibbs_sampler(
     Returns a dict of stacked numpy arrays (``Beta``, ``Lambda``, ``Psi``,
     ``Delta``, ``Eta``, ``AlphaInd``, ``sigma``, each ``[num_samples,
     ...]`` for this scope's single random level) plus, if ``proposal`` was
-    given: ``mh_log`` (per-post-burnin-sweep ``accepted``/``log_accept_ratio``
-    lists, empty from the point of a fallback onward) and ``nf_mismatch``
-    (``None`` if never mismatched, else the actual factor count observed).
+    given: ``mh_log`` (per-move ``accepted``/``log_accept_ratio`` lists,
+    one entry per M-H move -- one per post-burnin sweep in ``"joint"``
+    mode, ``expected_nf`` per post-burnin sweep in ``"per_factor"`` mode,
+    with a parallel ``factor`` list recording which factor each entry
+    belongs to in ``"per_factor"`` mode; all empty from the point of a
+    fallback onward) and ``nf_mismatch`` (``None`` if never mismatched,
+    else the actual factor count observed).
     """
     if on_nf_mismatch not in {"raise", "fallback_to_classical"}:
         raise ValueError(f"on_nf_mismatch must be 'raise' or 'fallback_to_classical', got {on_nf_mismatch!r}")
+    if move_mode not in {"joint", "per_factor"}:
+        raise ValueError(f"move_mode must be 'joint' or 'per_factor', got {move_mode!r}")
     if rng_seed is not None:
         tf.keras.utils.set_random_seed(rng_seed)
 
     mh_move_enabled = proposal is not None
     nf_mismatch: int | None = None
-    if mh_move_enabled and (context is None or expected_nf is None):
-        raise ValueError("context and expected_nf are required when proposal is given")
+    if mh_move_enabled and expected_nf is None:
+        raise ValueError("expected_nf is required when proposal is given")
+    if mh_move_enabled and move_mode == "joint" and context is None:
+        raise ValueError("context is required when proposal is given and move_mode='joint'")
+    if mh_move_enabled and move_mode == "per_factor" and (X_tensor is None or Y_tensor is None):
+        raise ValueError("X_tensor and Y_tensor are required when proposal is given and move_mode='per_factor'")
 
     params = _copy_params(init_params)
     params["Z"], params["iD"], params["poisson_omega"] = updateZ(params, modelData, rLHyperparams, dtype=dtype)
 
     step_num = sample_burnin + num_samples * sample_thining
     samples = {"Beta": [], "Lambda": [], "Psi": [], "Delta": [], "Eta": [], "AlphaInd": [], "sigma": []}
-    mh_log = {"accepted": [], "log_accept_ratio": []}
+    mh_log = {"accepted": [], "log_accept_ratio": [], "factor": []}
     seed_counter = int(rng_seed) if rng_seed is not None else 0
 
     for n in range(step_num):
@@ -210,7 +276,7 @@ def run_augmented_gibbs_sampler(
                     )
                 nf_mismatch = nf_now
                 mh_move_enabled = False  # fall back to classical_gibbs for the rest of this run
-        if mh_move_enabled and n >= sample_burnin:
+        if mh_move_enabled and n >= sample_burnin and move_mode == "joint":
             iWg_full = tf.constant(rLHyperparams[0]["iWg"], dtype=dtype)
             detWg_full = tf.constant(rLHyperparams[0]["detWg"], dtype=dtype)
             alpha_ind = params["AlphaInd"][0]
@@ -255,6 +321,77 @@ def run_augmented_gibbs_sampler(
             params["Lambda"][0] = tf.cast(Lambda_next[0], dtype)
             mh_log["accepted"].append(bool(accepted.numpy()))
             mh_log["log_accept_ratio"].append(float(log_accept_ratio.numpy()))
+
+        if mh_move_enabled and n >= sample_burnin and move_mode == "per_factor":
+            iWg_full = tf.constant(rLHyperparams[0]["iWg"], dtype=dtype)
+            detWg_full = tf.constant(rLHyperparams[0]["detWg"], dtype=dtype)
+            alpha_ind = params["AlphaInd"][0]
+            iWg_at_alpha = tf.gather(iWg_full, alpha_ind)
+            detWg_at_alpha = tf.gather(detWg_full, alpha_ind)
+            Beta_sweep, Z_sweep, iD_sweep = params["Beta"], params["Z"], params["iD"]
+            Xeff_sweep = params["Xeff"]
+            Psi_sweep, Delta_sweep = params["Psi"][0], params["Delta"][0]
+            # tau[h] = Delta[0]*...*Delta[h] is each factor's own
+            # shrinkage precision-scaling (the oracle's own internal
+            # computation). A length-1 slice of this at h, passed as the
+            # oracle's own "Delta" argument, reproduces exactly the same
+            # tau[h] under the oracle's internal cumprod (trivially, since
+            # cumprod of a length-1 input returns that same input) -- see
+            # the block-redesign preregistration's derivation.
+            tau_full = tf.math.cumprod(tf.reshape(Delta_sweep, [-1]))
+            alpha_ind_grid_max = tf.cast(tf.shape(iWg_full)[0] - 1, tf.float32)
+
+            for h in range(nf_now):
+                Eta_full = params["Eta"][0]
+                Lambda_full = params["Lambda"][0]
+                Z_adjusted_h = _residualize_for_factor(Z_sweep, Eta_full, Lambda_full, h)
+
+                iWg_h = iWg_at_alpha[h:h + 1]
+                detWg_h = detWg_at_alpha[h:h + 1]
+                Psi_h = Psi_sweep[h:h + 1, :]
+                tau_h = tau_full[h:h + 1]
+
+                def target_log_prob_fn_h(
+                    Eta_b, Lambda_b,
+                    _Beta=Beta_sweep, _Z=Z_adjusted_h, _iD=iD_sweep, _X=Xeff_sweep,
+                    _iWg=iWg_h, _detWg=detWg_h, _Psi=Psi_h, _Delta=tau_h,
+                ):
+                    return eta_lambda_exact_conditional_log_target(
+                        Eta_b, Lambda_b, Beta=_Beta, Z=_Z, iD=_iD, X=_X,
+                        iWg_at_alpha=_iWg, detWg_at_alpha=_detWg, Psi=_Psi, Delta=_Delta,
+                    )
+
+                # AlphaInd[h] is a per-sweep MCMC state, not a fixed
+                # dataset property like (X, Y) -- unlike "joint" mode's
+                # single static context, precomputed once by the caller,
+                # this context must be re-encoded fresh every sweep, for
+                # every factor. This only re-runs the small DeepSets
+                # encoder (cheap); the flow itself is still evaluated
+                # exactly once per move, as before.
+                factor_scale = tf.reshape(tf.cast(alpha_ind[h], tf.float32), [1, 1]) / alpha_ind_grid_max
+                context_h = proposal.encode_context(X_tensor, Y_tensor, factor_scale=factor_scale)
+
+                Eta_h_current = tf.cast(Eta_full[:, h:h + 1][None, :, :], tf.float32)
+                Lambda_h_current = tf.cast(Lambda_full[h:h + 1, :][None, :, :], tf.float32)
+                seed_counter += 1
+                Eta_h_next, Lambda_h_next, accepted, log_accept_ratio = metropolis_hastings_joint_move(
+                    Eta_h_current, Lambda_h_current,
+                    context=context_h, proposal=proposal, target_log_prob_fn=target_log_prob_fn_h,
+                    seed=seed_counter,
+                )
+
+                new_Eta_col = tf.cast(Eta_h_next[0, :, 0], dtype)
+                new_Lambda_row = tf.cast(Lambda_h_next[0, 0, :], dtype)
+                eta_cols = tf.unstack(Eta_full, axis=1)
+                eta_cols[h] = new_Eta_col
+                params["Eta"][0] = tf.stack(eta_cols, axis=1)
+                lambda_rows = tf.unstack(Lambda_full, axis=0)
+                lambda_rows[h] = new_Lambda_row
+                params["Lambda"][0] = tf.stack(lambda_rows, axis=0)
+
+                mh_log["accepted"].append(bool(accepted.numpy()))
+                mh_log["log_accept_ratio"].append(float(log_accept_ratio.numpy()))
+                mh_log["factor"].append(h)
 
         params["sigma"] = updateSigma(params, modelDims, modelData, priorHyperparams, rLHyperparams, dtype)
 
