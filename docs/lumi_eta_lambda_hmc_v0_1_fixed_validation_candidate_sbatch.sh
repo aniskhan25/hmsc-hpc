@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=10:00:00
+#SBATCH --time=12:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
@@ -28,14 +28,10 @@
 # parallelism to amortize GPU dispatch overhead -- confirmed by
 # measurement, not assumed.
 #
-# Time budget: real local timing (100 sites/30 species/nf=4) measured
-# ~0.2196s/sweep classical+HMC -- ~55min/chain at 15000 sweeps, and
-# this job runs 8 chains sequentially per context (~7.3h worst case
-# on this exact local measurement). 10h gives real margin over that
-# estimate rather than assuming LUMI's own per-sweep cost matches the
-# local Mac measurement exactly -- this branch's repeated experience
-# is that LUMI timing needs its own real measurement (Task 20, run
-# before this job is submitted for real).
+# Time budget: real LUMI measurement (Task 20, small partition) found
+# ~0.2296s/sweep classical+HMC at this exact scope -- ~57min/chain at
+# 15000 sweeps, ~7.65h for 8 chains sequential per context. 12h gives
+# real margin over that measured (not estimated) figure.
 
 set -euo pipefail
 
