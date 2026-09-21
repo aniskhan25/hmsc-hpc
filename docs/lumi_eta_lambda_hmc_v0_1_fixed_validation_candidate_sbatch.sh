@@ -15,11 +15,18 @@
 # Opens fixed_validation_contexts (850200M, shared with gold-standard
 # generation) and fixed_validation_teacher_chain_seeds (850300M).
 #
-# Defaults to the CPU partition (small), pending a real GPU-vs-CPU
-# timing measurement at this scale (Task 20) -- not assumed faster on
-# GPU without measurement, this branch's standing discipline. Override
-# PARTITION and add --gpus-per-node via sbatch flags if that
-# measurement favors small-g.
+# Uses the CPU partition (small), confirmed by real measurement (Task
+# 20, docs/lumi_eta_lambda_hmc_v0_1_partition_timing_probe_sbatch.sh):
+# at this 100-site/30-species/nf=4 scale, classical+HMC measured
+# 0.2296s/sweep on small vs 0.3391s/sweep on small-g -- GPU is ~1.5x
+# SLOWER in absolute terms here, not faster. classical_gibbs alone
+# measured even more lopsided (0.111s CPU vs 0.833s GPU, though that
+# GPU number likely includes first-call kernel-compilation warm-up
+# cost, since it ran before the HMC measurement in the same probe).
+# Either way, GPU does not help this specific workload -- small,
+# highly sequential per-sweep operations without enough batched
+# parallelism to amortize GPU dispatch overhead -- confirmed by
+# measurement, not assumed.
 #
 # Time budget: real local timing (100 sites/30 species/nf=4) measured
 # ~0.2196s/sweep classical+HMC -- ~55min/chain at 15000 sweeps, and
