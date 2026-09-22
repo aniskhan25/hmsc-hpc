@@ -119,7 +119,6 @@ from hmsc.updaters.updateRhoInd import updateRhoInd
 from hmsc.updaters.updateSigma import updateSigma
 from hmsc.updaters.updateZ import updateZ
 
-from pyhmsc.neural.eta_lambda_hmc import oracle_hmc_target_log_prob_fn
 from pyhmsc.neural.eta_lambda_oracle import eta_lambda_exact_conditional_log_target
 from pyhmsc.neural.eta_lambda_joint_proposal import (
     flatten_eta_lambda,
@@ -292,6 +291,36 @@ def run_augmented_gibbs_sampler(
     hmc_error_sum = None
     seed_counter = int(rng_seed) if rng_seed is not None else 0
 
+    # move_mode="hmc" only: the kernel is built ONCE (lazily, on the
+    # first post-burnin sweep, once nf_now is known) and reused for
+    # every subsequent sweep, reading the current sweep's conditioning
+    # values from this mutable box rather than closing over them
+    # directly. A real bug, caught the hard way: building a fresh
+    # tfp.mcmc.HamiltonianMonteCarlo/DualAveragingStepSizeAdaptation
+    # instance every sweep (the first version of this code did, since
+    # target_log_prob_fn is genuinely sweep-varying) leaked memory
+    # without bound across a real ~10000-sweep post-burnin run -- every
+    # one of the real Fixed Validation candidate's first 27 LUMI jobs
+    # OOM-killed or timed out (docs/neural_hmsc_eta_lambda_hmc_v0_1_fixed_validation_plan_2026-09-20.md's
+    # candidate stage), each stuck well short of even its first
+    # chain's expected wall-clock, the signature of per-sweep-growing
+    # memory pressure. TFP's kernel objects are designed to be built
+    # once and reused; this box lets that happen even though the
+    # target itself changes every sweep.
+    _hmc_cond: dict = {}
+
+    def _hmc_target_log_prob_fn(flat_state):
+        Eta_b, Lambda_b = unflatten_eta_lambda(
+            flat_state, n_sites=_hmc_cond["n_sites"], n_species=_hmc_cond["n_species"], nf=_hmc_cond["nf"]
+        )
+        return eta_lambda_exact_conditional_log_target(
+            Eta_b, Lambda_b, Beta=_hmc_cond["Beta"], Z=_hmc_cond["Z"], iD=_hmc_cond["iD"], X=_hmc_cond["X"],
+            iWg_at_alpha=_hmc_cond["iWg_at_alpha"], detWg_at_alpha=_hmc_cond["detWg_at_alpha"],
+            Psi=_hmc_cond["Psi"], Delta=_hmc_cond["Delta"],
+        )
+
+    _hmc_kernel = None
+
     for n in range(step_num):
         params["Z"], params["iD"], params["poisson_omega"] = updateZ(params, modelData, rLHyperparams, dtype=dtype)
 
@@ -453,18 +482,25 @@ def run_augmented_gibbs_sampler(
             alpha_ind = params["AlphaInd"][0]
             iWg_at_alpha = tf.gather(iWg_full, alpha_ind)
             detWg_at_alpha = tf.gather(detWg_full, alpha_ind)
-            Beta_sweep, Z_sweep, iD_sweep = params["Beta"], params["Z"], params["iD"]
-            Xeff_sweep = params["Xeff"]
-            Psi_sweep, Delta_sweep = params["Psi"][0], params["Delta"][0]
 
             n_sites_now = int(params["Eta"][0].shape[0])
             n_species_now = int(params["Lambda"][0].shape[-1])
-            target_log_prob_fn = oracle_hmc_target_log_prob_fn(
-                n_sites=n_sites_now, n_species=n_species_now, nf=nf_now,
-                Beta=Beta_sweep, Z=Z_sweep, iD=iD_sweep, X=Xeff_sweep,
-                iWg_at_alpha=iWg_at_alpha, detWg_at_alpha=detWg_at_alpha,
-                Psi=Psi_sweep, Delta=Delta_sweep,
-            )
+            # Update the mutable conditioning box in place -- the kernel
+            # built below (once) reads from this box at call time, so
+            # this is how each sweep's actually-current Beta/Z/iD/...
+            # reaches the same, reused kernel object.
+            _hmc_cond["n_sites"] = n_sites_now
+            _hmc_cond["n_species"] = n_species_now
+            _hmc_cond["nf"] = nf_now
+            _hmc_cond["Beta"] = params["Beta"]
+            _hmc_cond["Z"] = params["Z"]
+            _hmc_cond["iD"] = params["iD"]
+            _hmc_cond["X"] = params["Xeff"]
+            _hmc_cond["iWg_at_alpha"] = iWg_at_alpha
+            _hmc_cond["detWg_at_alpha"] = detWg_at_alpha
+            _hmc_cond["Psi"] = params["Psi"][0]
+            _hmc_cond["Delta"] = params["Delta"][0]
+
             # No float32 boundary to cross (unlike the closed M-H modes'
             # proposal, which was natively float32): the classical
             # sampler's own dtype (float64 by default) is used directly.
@@ -473,15 +509,16 @@ def run_augmented_gibbs_sampler(
                 n_sites=n_sites_now, n_species=n_species_now, nf=nf_now,
             )
 
-            hmc_inner = tfp.mcmc.HamiltonianMonteCarlo(
-                target_log_prob_fn=target_log_prob_fn,
-                step_size=tf.constant(hmc_initial_step_size, dtype=dtype),
-                num_leapfrog_steps=num_leapfrog_steps,
-            )
-            hmc_adaptive = tfp.mcmc.DualAveragingStepSizeAdaptation(
-                hmc_inner, num_adaptation_steps=hmc_num_adaptation_steps,
-                target_accept_prob=tf.constant(hmc_target_accept_prob, dtype=dtype),
-            )
+            if _hmc_kernel is None:
+                hmc_inner = tfp.mcmc.HamiltonianMonteCarlo(
+                    target_log_prob_fn=_hmc_target_log_prob_fn,
+                    step_size=tf.constant(hmc_initial_step_size, dtype=dtype),
+                    num_leapfrog_steps=num_leapfrog_steps,
+                )
+                _hmc_kernel = tfp.mcmc.DualAveragingStepSizeAdaptation(
+                    hmc_inner, num_adaptation_steps=hmc_num_adaptation_steps,
+                    target_accept_prob=tf.constant(hmc_target_accept_prob, dtype=dtype),
+                )
 
             # Warm-started step-size/log-averaging/error-sum state,
             # threaded manually across sweeps (tfp.mcmc.sample_chain
@@ -490,11 +527,11 @@ def run_augmented_gibbs_sampler(
             # following hmsc.updaters.updateHMC's bootstrap/override
             # pattern, verified against this TFP version directly rather
             # than assumed from that module's own usage).
-            bootstrap = hmc_adaptive.bootstrap_results(current_flat)
+            bootstrap = _hmc_kernel.bootstrap_results(current_flat)
             if hmc_state_step == 0:
                 kernel_results = bootstrap
             else:
-                inner_override = hmc_adaptive.step_size_setter_fn(bootstrap.inner_results, hmc_step_size)
+                inner_override = _hmc_kernel.step_size_setter_fn(bootstrap.inner_results, hmc_step_size)
                 kernel_results = bootstrap._replace(
                     step=hmc_state_step, inner_results=inner_override,
                     new_step_size=hmc_step_size, log_averaging_step=hmc_log_averaging_step,
@@ -502,7 +539,7 @@ def run_augmented_gibbs_sampler(
                 )
 
             seed_counter += 1
-            next_flat, next_kernel_results = hmc_adaptive.one_step(current_flat, kernel_results)
+            next_flat, next_kernel_results = _hmc_kernel.one_step(current_flat, kernel_results)
 
             hmc_step_size = next_kernel_results.new_step_size
             hmc_log_averaging_step = next_kernel_results.log_averaging_step

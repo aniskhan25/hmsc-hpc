@@ -4,7 +4,7 @@
 #SBATCH --partition=small
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=32G
+#SBATCH --mem=96G
 #SBATCH --time=12:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
@@ -32,6 +32,22 @@
 # ~0.2296s/sweep classical+HMC at this exact scope -- ~57min/chain at
 # 15000 sweeps, ~7.65h for 8 chains sequential per context. 12h gives
 # real margin over that measured (not estimated) figure.
+#
+# Memory: the first real submission of all 27 candidate jobs failed --
+# 26/27 OOM-killed, 1/27 timed out, every one stuck well short of even
+# its first chain's expected wall-clock. Root cause: the HMC per-sweep
+# block was constructing a brand-new tfp.mcmc.HamiltonianMonteCarlo/
+# DualAveragingStepSizeAdaptation kernel EVERY sweep (~10000 times per
+# chain post-burnin) instead of building it once and reusing it -- a
+# known TF anti-pattern (repeated tf.function-wrapped-object
+# construction in a loop leaks via accumulating trace/graph state).
+# Fixed in pyhmsc/neural/eta_lambda_augmented_sampler.py (kernel built
+# once, conditioning values threaded through a mutable box instead of
+# a fresh closure). A local 600-sweep check after the fix measured
+# ~10x lower per-sweep memory growth than the real failure implied,
+# comfortably within budget over the real ~10000-sweep post-burnin
+# range -- 96G (up from 32G) is added as defense-in-depth margin on
+# top of the code fix, not a substitute for it.
 
 set -euo pipefail
 
