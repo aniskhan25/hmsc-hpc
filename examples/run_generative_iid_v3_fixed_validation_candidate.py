@@ -157,16 +157,29 @@ def main() -> None:
         "species_mask": tf.ones([1, MAX_SPECIES], tf.bool),
     }
     model(dummy_inputs, training=False, refine=False)
-    checksum_before = float(tf.reduce_sum(tf.abs(model.trainable_variables[0])))
-    checkpoint = tf.train.Checkpoint(model=model)
-    checkpoint.restore(args.checkpoint_path).assert_existing_objects_matched()
-    checksum_after = float(tf.reduce_sum(tf.abs(model.trainable_variables[0])))
-    if checksum_before == checksum_after:
+    # Per-variable checksums, not just trainable_variables[0]: a whole-model
+    # tf.train.Checkpoint silently drops self.blocks (the four
+    # MaskedBipartiteAttentionBlock encoder layers, held in a bare Python
+    # list) with no error from assert_existing_objects_matched() -- checking
+    # only variable[0] (which happens to live outside self.blocks) missed
+    # this entirely. model.save_weights()/load_weights() (Keras's own
+    # serialization, matching v1/v2's own generative_iid_artifact.py) is
+    # used instead, verified via a round-trip checksum test covering all
+    # 154 variables.
+    checksums_before = [float(tf.reduce_sum(tf.abs(v))) for v in model.trainable_variables]
+    model.load_weights(args.checkpoint_path)
+    checksums_after = [float(tf.reduce_sum(tf.abs(v))) for v in model.trainable_variables]
+    unchanged = [
+        i for i, (before, after) in enumerate(zip(checksums_before, checksums_after))
+        if before == after
+    ]
+    if unchanged:
         raise RuntimeError(
-            "trainable_variables[0] unchanged before/after restore -- checkpoint did not load"
+            f"{len(unchanged)}/{len(checksums_before)} trainable variables unchanged "
+            f"before/after restore -- checkpoint did not fully load. Unchanged indices: {unchanged}"
         )
     print(f"restored checkpoint from {args.checkpoint_path} "
-          f"(checksum {checksum_before:.4f} -> {checksum_after:.4f}, confirmed changed)", flush=True)
+          f"(all {len(checksums_before)} trainable variables confirmed changed)", flush=True)
 
     layout = model.layout
     rows = []

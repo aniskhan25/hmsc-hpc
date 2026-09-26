@@ -197,8 +197,20 @@ def main() -> None:
     if not any_non_finite:
         checkpoint_dir = args.workdir / "checkpoint"
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        checkpoint = tf.train.Checkpoint(model=model)
-        checkpoint_path = checkpoint.save(str(checkpoint_dir / "generative_iid_v3_production"))
+        # NOTE: tf.train.Checkpoint(model=model).save(...) silently drops
+        # self.blocks (the four MaskedBipartiteAttentionBlock encoder
+        # layers, held in a bare Python list in
+        # GenerativeIidOrbitPosteriorModel.__init__) -- the checkpoint file
+        # ends up with only 34 of 154 trainable variables, with no error at
+        # save OR restore time (assert_consumed() on restore still passes,
+        # since the checkpoint file legitimately never contained those
+        # variables). model.save_weights()/load_weights() (Keras's own
+        # serialization, used unchanged by v1/v2's own
+        # generative_iid_artifact.py) walks all sublayers correctly,
+        # verified via a round-trip checksum test covering all 154
+        # variables. Use that, not tf.train.Checkpoint, for this model.
+        checkpoint_path = str(checkpoint_dir / "generative_iid_v3_production.weights.h5")
+        model.save_weights(checkpoint_path)
         variable_manifest_sha256 = None
         import hashlib
         digest = hashlib.sha256()
