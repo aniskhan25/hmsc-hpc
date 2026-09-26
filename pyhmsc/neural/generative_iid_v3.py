@@ -57,6 +57,37 @@ density itself. Both `log_joint` and `log_q` are evaluated at the same
 clipped sample (not just `log_joint`) to keep this a valid ELBO of a
 (negligibly) soft-truncated `log_tau` support, rather than a biased
 mismatch between the two terms.
+
+**A second, more serious finding, from Fixed Validation's own pre-check
+(not the go/no-go review) -- the `log_tau` sample clip above resolved
+the numerical crash but left a real statistical gap.** After a full
+`200`-epoch production run (LUMI job `22356758`, zero non-finite values
+throughout), the trained posterior was degenerate: sampled `alpha`
+ranged `-408` to `+1209` (true value `~-0.96`) and sampled `log_tau`
+ranged `-294` to `+400` (true value `~-1.17`) for one inspected context
+-- essentially uninformative noise, not a calibrated posterior. `alpha`
+was never sample-clipped, yet shows the identical pathology, so this is
+not specific to `log_tau`. Mechanism: `tf.clip_by_value` has *exactly
+zero* gradient once a sampled value is reliably inside the clipped
+region, so once the encoder's raw scale output is large enough that
+essentially all samples land past the clip boundary, the loss stops
+penalizing *further* growth of that raw output at all -- the sample
+clip fixed the crash but silently removed the only gradient pressure
+keeping posterior width bounded, letting the encoder's scale-output
+heads drift unchecked over `200` epochs.
+
+**The fix**: bound the encoder's output scale directly, with a *soft*
+cap (`LOG_SCALE_CAP * tanh(x / LOG_SCALE_CAP)`) rather than a hard clip
+-- `tanh`'s gradient is never exactly zero, so the loss retains a
+(shrinking, not vanishing) gradient signal against runaway width at
+every scale, unlike `tf.clip_by_value`. Applied to both the global
+Student-t block's and the latent orbit block's `log_diagonal_scale`
+(via `JointOrbitPosterior.with_parameters`, not by modifying
+`generative_iid_v2.py`) before sampling. `LOG_SCALE_CAP = 3.0` bounds
+the implied posterior SD to at most `~20` -- generous relative to the
+simulator's own prior scales (mostly `0.35`-`0.85`), comfortably above
+any well-calibrated posterior's real width, but far below the observed
+pathological drift (SD `60`-`100`+).
 """
 
 from __future__ import annotations
@@ -76,6 +107,17 @@ from pyhmsc.neural.generative_iid_v2 import (
 # training regardless of refinement.
 LOG_TAU_CLIP = 2.0
 
+# See module docstring's second finding: soft-bounds the encoder's own
+# output scale (not just the sampled value) so gradient signal against
+# runaway posterior width is never fully lost.
+LOG_SCALE_CAP = 3.0
+
+
+def _soft_cap(value: tf.Tensor, max_value: float) -> tf.Tensor:
+    """Smoothly bounds ``value`` to ``(-max_value, max_value)``, with
+    nonzero gradient everywhere (unlike ``tf.clip_by_value``)."""
+    return max_value * tf.tanh(value / max_value)
+
 
 def standard_elbo_loss(
     model: GenerativeIidOrbitPosteriorModel,
@@ -85,6 +127,7 @@ def standard_elbo_loss(
     seed: int | None = None,
     training: bool = True,
     log_tau_clip: float = LOG_TAU_CLIP,
+    log_scale_cap: float = LOG_SCALE_CAP,
 ) -> tuple[tf.Tensor, dict[str, tf.Tensor]]:
     """Plain multi-sample ELBO, no importance weighting or refinement.
 
@@ -94,11 +137,24 @@ def standard_elbo_loss(
     the sampled ``log_tau`` coordinate to ``[-log_tau_clip,
     log_tau_clip]`` before scoring (see module docstring for why);
     pass ``0`` or ``None`` to disable and reproduce the unstable
-    behavior directly for comparison.
+    behavior directly for comparison. ``log_scale_cap`` soft-bounds the
+    encoder's own global/latent ``log_diagonal_scale`` outputs before
+    sampling (see module docstring's second finding); pass ``0`` or
+    ``None`` to disable and reproduce the degenerate-posterior behavior
+    directly for comparison.
     """
     if mc_samples <= 0:
         raise ValueError("mc_samples must be positive")
     posterior = model(inputs, training=training, refine=False)
+    if log_scale_cap:
+        posterior = posterior.with_parameters(
+            global_log_diagonal_scale=_soft_cap(
+                posterior.global_posterior.log_diagonal_scale, log_scale_cap
+            ),
+            latent_log_diagonal_scale=_soft_cap(
+                posterior.latent_log_diagonal_scale, log_scale_cap
+            ),
+        )
     samples = posterior.sample(mc_samples, seed=seed)
     if log_tau_clip:
         log_tau = tf.clip_by_value(samples[..., -1:], -log_tau_clip, log_tau_clip)
