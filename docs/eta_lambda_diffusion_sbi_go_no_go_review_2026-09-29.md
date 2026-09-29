@@ -148,3 +148,24 @@ experiment than anything else in this review.
   2-5's gap), not in representing the target's shape in isolation
   (step 1's clean pass) -- consistent with, and sharpening, the pattern
   already visible across all six prior negative results.
+
+## Final status (2026-09-30)
+
+**Paused, not closed.** Unlike the six fully negative results that
+preceded this review, this idea is not falsified -- it has a genuine,
+reproducible partial success (steps 1-5) and one genuinely
+inconclusive test (step 6), not a clean failure. Continuing would
+require a materially bigger investment than anything else in this
+review: either building the real SMC/probability-flow-ODE correction
+machinery, or re-running the warm-start test at (or much closer to)
+real production scale, where HMC's own mixing is actually slow enough
+for a warm start to matter. Given the volume of work across this whole
+session (six closed lines plus this six-step review), the decision
+made with the user was to stop here rather than escalate scale
+unilaterally, and reassess from a clean starting point in a future
+session rather than continue immediately. If this is picked up again,
+start from this document, not from scratch -- the representational
+question (step 1) is answered, and the amortization ceiling (steps
+2-5) is well characterized; the only genuinely open question is
+whether a proper correction layer, tested at adequate scale, can close
+the gap.
