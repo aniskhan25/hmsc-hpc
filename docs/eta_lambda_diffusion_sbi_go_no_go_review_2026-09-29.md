@@ -91,6 +91,43 @@ untested lever, and flags it as a genuinely bigger design effort (no
 simple closed-form density for a reverse-diffusion sampler, unlike a
 flow) rather than another quick prototype tweak.
 
+## Step 6: warm-started HMC as the correction layer
+
+Full importance-weighted SMC needs the diffusion model's own sample
+density, intractable for a standard ancestral DDPM sampler without
+substantially more machinery (probability-flow-ODE exact-likelihood,
+Hutchinson trace estimation, integrated over the reverse trajectory).
+Rather than risk building that incorrectly under this review's budget,
+step 6 (`run_eta_lambda_diffusion_go_no_go_step6.py`) tested the same
+underlying idea -- diffusion output as an informative starting point,
+with an *exact* correction on top -- via a mechanism with zero
+correctness risk: diffusion draws as **initial states for real HMC
+chains**, reusing `eta_lambda_hmc_v0_1`'s own unmodified kernel. HMC's
+Metropolis correction guarantees the right stationary distribution
+regardless of initialization, so the only question is efficiency: does
+warm-starting reduce the burn-in/mixing needed versus a cold
+(prior-initialized) start, at a matched short budget (`200` burn-in +
+`200` results, `4` chains, `10` held-out contexts)?
+
+**Result: no measurable difference.** Warm-start correlation median
+`0.963` vs cold-start `0.964` (`0.998x`); ESS median `351` vs `337`
+(`1.041x`) -- both within noise of each other.
+
+**Why, and what it does and doesn't show.** Both warm- and cold-started
+chains already reached ~96% median truth correlation in just 200+200
+steps at this test's scale (`16` sites, `10` species, `2` factors) --
+HMC mixes almost instantly here, leaving no real burn-in cost for a
+warm start to save. `eta_lambda_hmc_v0_1`'s actual 193x efficiency
+shortfall was measured at real production scale, embedded in a live
+Gibbs sweep loop (one HMC step per sweep) -- a regime where mixing is
+genuinely slow. This diagnostic's small scale, chosen for the same
+cheap-iteration reasons as every other step in this review, was never
+stringent enough to distinguish the two conditions in the first place.
+**This is a null result about the test, not necessarily about the
+idea** -- a fair test would need to run at (or much closer to) the
+scale where slow mixing is real, which is a materially more expensive
+experiment than anything else in this review.
+
 ## What this does and doesn't establish
 
 - Does not establish that a bigger/different diffusion architecture
@@ -102,7 +139,10 @@ flow) rather than another quick prototype tweak.
   diminishing returns.
 - Does not test the SMC/importance-correction layer at all -- the
   piece of the original design most likely to matter, and the natural
-  next step if this line continues.
+  next step if this line continues. Step 6's warm-start test is a
+  deliberately more tractable stand-in, and its own null result is
+  inconclusive (test scale too small to distinguish warm/cold start at
+  all) rather than a clean refutation.
 - Reconfirms, once again, that this whole research line's difficulty is
   concentrated in amortized generalization specifically (steps 1 vs.
   2-5's gap), not in representing the target's shape in isolation
