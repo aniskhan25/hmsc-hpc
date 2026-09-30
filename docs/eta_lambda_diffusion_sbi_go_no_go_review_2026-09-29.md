@@ -149,23 +149,60 @@ experiment than anything else in this review.
   (step 1's clean pass) -- consistent with, and sharpening, the pattern
   already visible across all six prior negative results.
 
+## Step 7: the decisive check -- diffusion draws vs. the target's own typical set
+
+Before committing to a production-scale rerun of step 6, a re-read of
+`eta_lambda_hmc_v0_1`'s actual Fixed Validation result raised a concern:
+the real 193x efficiency gap was diagnosed as a *steady-state*
+mixing-rate problem over `360000`-sweep chains, not a burn-in
+transient -- so warm-starting, even at real scale, likely targets the
+wrong mechanism. Rather than spend real compute finding that out the
+expensive way, step 7 (`run_eta_lambda_diffusion_go_no_go_step7.py`)
+asked a more fundamental question directly and cheaply: are diffusion
+draws even in high-density regions of the true target at all, in the
+sense any correction mechanism (warm-start, importance weighting,
+periodic jump-moves) would need to exploit? It compares
+`eta_lambda_exact_conditional_log_target`, evaluated directly on
+diffusion draws, real gold-standard HMC samples, and a naive
+prior-scale random baseline, across `10` held-out contexts.
+
+**Result: diffusion draws are no closer to the gold-standard's typical
+set than pure random noise.** Median log-density gap vs. the
+gold-standard's own median: diffusion `-324` nats, naive random
+baseline `-305` nats (mean gap: diffusion `-775`, baseline `-513` --
+diffusion is, if anything, slightly *worse* on average). A gap of even
+`-100` nats already corresponds to a relative probability of
+essentially zero; both are, for practical purposes, completely outside
+the target's high-probability region.
+
+**This is the decisive finding.** The ~0.35 aggregate association-truth
+correlation from steps 2-5 was measuring something nearly disconnected
+from actual proximity to the posterior in the full joint-density sense
+-- likely coarse, aggregate structure (overall scale/variance matching
+across many summed entries), not real closeness of individual draws.
+This is the same curse-of-dimensionality phenomenon that gave the
+closed independence-M-H attempts 0% acceptance: marginal/aggregate
+similarity does not imply joint-density closeness in high dimensions.
+It also fully explains step 6's null result in retrospect -- HMC's own
+gradient-driven dynamics wash out a "head start" that was never real
+in the density sense, almost immediately.
+
 ## Final status (2026-09-30)
 
-**Paused, not closed.** Unlike the six fully negative results that
-preceded this review, this idea is not falsified -- it has a genuine,
-reproducible partial success (steps 1-5) and one genuinely
-inconclusive test (step 6), not a clean failure. Continuing would
-require a materially bigger investment than anything else in this
-review: either building the real SMC/probability-flow-ODE correction
-machinery, or re-running the warm-start test at (or much closer to)
-real production scale, where HMC's own mixing is actually slow enough
-for a warm start to matter. Given the volume of work across this whole
-session (six closed lines plus this six-step review), the decision
-made with the user was to stop here rather than escalate scale
-unilaterally, and reassess from a clean starting point in a future
-session rather than continue immediately. If this is picked up again,
-start from this document, not from scratch -- the representational
-question (step 1) is answered, and the amortization ceiling (steps
-2-5) is well characterized; the only genuinely open question is
-whether a proper correction layer, tested at adequate scale, can close
-the gap.
+**Closed as a decisive negative result -- the seventh in the
+neural-HMSC line.** Step 7 falsifies the premise any correction
+mechanism on top of this diffusion proposal would need: warm-start,
+importance-weighted SMC, and periodic jump-moves all fundamentally
+depend on the proposal being close to the target in log-density, and
+it is not, by a very wide margin, despite steps 1-5's genuinely
+positive-looking aggregate correlation numbers. No further
+investment in this specific idea (bigger warm-start test, real
+probability-flow-ODE SMC machinery) is warranted -- the result that
+would justify either has already been directly and cheaply measured,
+and it is negative. If this general direction (diffusion for
+Eta/Lambda) is revisited, the representational finding from step 1
+(diffusion CAN fit a target given real samples from it, 0.996
+correlation) still stands and is worth remembering -- the failure is
+specifically in amortized generalization producing draws close enough
+in density to be *correctable*, not in diffusion's representational
+capacity per se.
