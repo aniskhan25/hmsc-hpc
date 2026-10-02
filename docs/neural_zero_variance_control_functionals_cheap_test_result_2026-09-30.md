@@ -1,5 +1,15 @@
 # Neural Zero-Variance Control Functionals: Cheap First Test Result
 
+> **Methodological note (2026-10-02)** -- this test's single chain was
+> generated from TF's unseeded global random state (same bug class as
+> `docs/lie_jump_mcmc_efficiency_test_CORRECTION_2026-10-02.md`). A
+> properly seeded, `N=10`-replicate rerun
+> (`docs/neural_zero_variance_control_functionals_cheap_test_CONFIRMATION_2026-10-02.md`)
+> **confirms** this document's falsification decision -- mean variance-
+> reduction ratio `1.0037`, 95% CI `[1.0002, 1.0072]`, in close agreement
+> with the `1.0014` reported below. Unlike the Lie-Jump case, this is not
+> a reversal, just firmer footing for the same conclusion.
+
 Date: 2026-09-30
 
 Proposal: `docs/neural_zero_variance_control_functionals_proposal_2026-09-30.md`
