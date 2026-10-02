@@ -1,5 +1,15 @@
 # Lie-Jump MCMC: Efficiency Test Result (ESS/sec vs. Plain Gibbs)
 
+> **SUPERSEDED -- see `docs/lie_jump_mcmc_efficiency_test_CORRECTION_2026-10-02.md`.**
+> This result was based on a single unseeded run (every classical Gibbs
+> updater draws from TF's global, unseeded random state, confirmed via
+> `grep -rn "set_seed\|seed=" hmsc/updaters/*.py` returning no matches).
+> A properly seeded, `N=10`-replicate rerun gives the OPPOSITE
+> conclusion: a real, statistically significant efficiency GAIN
+> (`trace(Lambda^T Lambda)` mean ratio `3.103x`, 95% CI `[1.067,
+> 5.139]`, excluding `1.0x`). Do not treat the "falsified" decision
+> below as current -- read the correction document first.
+
 Date: 2026-10-02
 
 Proposal: round-2 tournament winner,
@@ -7,7 +17,7 @@ Proposal: round-2 tournament winner,
 Cheap test (correctness/acceptance): `docs/lie_jump_mcmc_cheap_test_result_2026-10-02.md`
 (not falsified).
 
-Decision: **falsified at the efficiency gate.**
+Decision: ~~falsified at the efficiency gate~~ **SUPERSEDED, see correction above.**
 
 ## Scope
 
