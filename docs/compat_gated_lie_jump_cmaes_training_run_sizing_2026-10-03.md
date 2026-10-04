@@ -124,7 +124,51 @@ parallelism**, for a measured ceiling of only `~1.7x`-`2.1x` on `3` of
 conclusion of the sizing exercise: naive sizing is disproportionate to
 the measured opportunity.
 
+## 4b. Re-sized for LUMI (correction, 2026-10-04)
+
+Section 4's "too expensive" conclusion assumed local-laptop compute
+only. This project's own established production resource is LUMI (the
+`hmsc-hpc` repo's existing `docs/lumi_*_sbatch.sh` scripts, built on
+project allocation `project_462000131`) -- the initial sizing should
+have checked this before concluding the run was disproportionate.
+
+Confirmed directly against the live cluster (2026-10-04):
+
+- `small` partition: `305` nodes, **`256` CPUs/node**, `3`-day time
+  limit -- no GPU needed for this workload (the classical Gibbs sweep
+  and composite move are CPU/scipy-sparse-bound, matching every local
+  test run this whole session).
+- `project_462000131`'s core-hour allocation: `1,000,000` total,
+  `93.6%` used, but **`~64,000` core-hours remaining** -- the full
+  naive run (`~667` core-hours, Section 4) is about `1%` of the
+  remaining budget, not a binding constraint at all.
+- **No sleep/battery risk** -- HPC compute nodes do not sleep; this
+  removes the entire operational failure mode that took four attempts
+  to work around for the oracle-ceiling test (Update 13,
+  [[project_generative_iid_v3_closed]]).
+
+**Re-sized wall-clock, same `N_eval=25`, `lambda=16`, `60`-generation
+total budget**: within one generation, `lambda x N_eval = 400`
+replicate-evaluations are embarrassingly parallel (CMA-ES only needs
+the previous generation's results to propose the next; replicates
+within a generation are fully independent). On one `small`-partition
+node (`256` cores), that is `ceil(400/256) = 2` waves of `~70`-`100s`
+each per generation, i.e. `~140`-`200s`/generation. Over `60`
+generations: **`~2.3`-`3.3` hours wall-clock total**, comfortably
+inside a single SLURM job's time limit and the remaining core-hour
+budget.
+
+This removes the cost objection Section 6 (below, now superseded)
+raised. The honest remaining open question is no longer "is this
+affordable" but the Explicit Non-Claims already listed: whether CMA-ES
+actually converges on this modest, noisy effect within a finite
+generation budget, which only running it can answer.
+
 ## 5. Three concrete ways to shrink this, each an explicit tradeoff
+
+(Written before the LUMI correction above; kept for the record. With
+LUMI's cost no longer a binding constraint, these are optional
+quality/speed levers, not prerequisites for affordability.)
 
 1. **Reduce `N_eval` to `10`-`15`** (relative SE `~20`-`26%` instead of
    `~14`-`17%`). Cuts cost by `~2x`. Tradeoff: noisier per-generation
@@ -148,21 +192,22 @@ the measured opportunity.
    established cheap-test-first discipline. **This is the recommended
    starting point if this is pursued at all.**
 
-## 6. Recommendation
+## 6. Recommendation (superseded by Section 4b -- kept for the record)
 
-Given (a) the measured ceiling is modest and metric-dependent, not a
-large, unambiguous opportunity, and (b) even a *minimal* go/no-go pilot
-(option 3 above) is an `~11`-hour background commitment on this
-machine -- a real resource commitment, not a "cheap test" in the sense
-every other test in this research line has been -- **this sizing
-exercise itself is a reason to pause before building anything**, not an
-automatic green light to proceed. The explicit decision this document
-surfaces for the user: proceed with the Stage-1-only minimal pilot
-(`~11` hours wall-clock, answers "is there any learnable signal at
-all"), proceed with a further-shrunk pilot (option 1 and/or 2 combined,
-cutting the `~11` hours further at the cost of a noisier/less faithful
-signal), or stop here, given the modest measured payoff, and treat the
-oracle-ceiling result as the end of this investigation thread.
+Written before realizing LUMI was the right venue: given the measured
+ceiling is modest and a *minimal* local-laptop pilot was an `~11`-hour
+background commitment, this section originally argued for pausing
+before building anything. On LUMI, the full `60`-generation run costs
+`~2.3`-`3.3` hours wall-clock and `~1%` of the remaining project
+core-hour budget -- the cost objection no longer applies.
+
+**Current recommendation**: still smoke-test at a small scale first
+(a handful of generations, small population) before committing a full
+SLURM allocation -- standard practice in this project, for catching
+engineering bugs cheaply, not because of a cost concern. Then run the
+full `60`-generation budget directly on LUMI; there is no remaining
+reason to stage a separate "pilot vs. full" decision purely for cost
+reasons.
 
 ## Explicit Non-Claims
 
