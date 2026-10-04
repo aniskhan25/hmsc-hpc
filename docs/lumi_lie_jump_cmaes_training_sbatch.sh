@@ -4,7 +4,7 @@
 #SBATCH --partition=small
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=256
+#SBATCH --cpus-per-task=128
 #SBATCH --mem=200G
 #SBATCH --time=23:00:00
 #SBATCH --output=output/%x-%j.out
@@ -54,13 +54,18 @@ cd "${REPO_DIR}"
 
 echo "Repository: ${REPO_DIR}"
 echo "Run dir: ${RUN_DIR}"
-echo "CPUs: ${SLURM_CPUS_PER_TASK}"
+echo "SLURM_CPUS_PER_TASK: ${SLURM_CPUS_PER_TASK:-unset}"
+echo "nproc: $(nproc)"
 python3 -c "import cma; print('cma:', cma.__version__)"
 python3 -c "import hmsc, pyhmsc; print('hmsc-hpc import: ok')"
 
 export PYTHONPATH="${REPO_DIR}:${PYTHONPATH:-}"
 export RUN_DIR="${RUN_DIR}"
-export N_WORKERS="${SLURM_CPUS_PER_TASK}"
+# --cpus-per-task=128 (requested, this partition's "cpu" unit is
+# apparently physical cores) gets allocated 256 logical/SMT processors
+# (confirmed via `sbatch --test-only`) -- use nproc, not
+# SLURM_CPUS_PER_TASK, to reflect what's actually available.
+export N_WORKERS="$(nproc)"
 export RESUME="${RESUME:-0}"
 
 python3 examples/run_lie_jump_cmaes_training.py
