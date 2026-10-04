@@ -1,0 +1,59 @@
+#!/bin/bash -l
+#SBATCH --job-name=lie-jump-cmaes
+#SBATCH --account=project_462000131
+#SBATCH --partition=small
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=256
+#SBATCH --mem=200G
+#SBATCH --time=06:00:00
+#SBATCH --output=output/%x-%j.out
+#SBATCH --error=output/%x-%j.err
+
+set -euo pipefail
+
+# CMA-ES training run for the "Compatibility-Gated Lie-Jump" policy.
+# Sized in docs/compat_gated_lie_jump_cmaes_training_run_sizing_2026-10-03.md
+# (re-sized for LUMI: ~2.3-3.3h wall-clock estimate for the full
+# 60-generation budget on one 256-CPU node, ~1% of the project's
+# remaining core-hour allocation). This is a CPU-only workload
+# (classical Gibbs updaters + scipy sparse solves, no GPU benefit) --
+# uses the `small` partition, not `small-g`.
+#
+# Submit from the hmsc-hpc repository root:
+#
+#   sbatch docs/lumi_lie_jump_cmaes_training_sbatch.sh
+#
+# To resume an interrupted run (same RUN_DIR):
+#
+#   RESUME=1 sbatch docs/lumi_lie_jump_cmaes_training_sbatch.sh
+#
+# Optional overrides: N_EVAL, POP_SIZE, N_GENERATIONS, N_SITES,
+# N_SPECIES, N_FACTORS, SHARED_BURNIN, TRAIN_SWEEPS
+
+PROJECT_ID="project_462000131"
+USER_WORK="/scratch/${PROJECT_ID}/anisrahm"
+VENV="${USER_WORK}/venvs/hmsc_tf_env"
+REPO_DIR="${SLURM_SUBMIT_DIR:-$PWD}"
+RUN_NAME="${RUN_NAME:-lie_jump_cmaes_training}"
+RUN_DIR="${USER_WORK}/hmsc-hpc-runs/${RUN_NAME}"
+
+mkdir -p output "${RUN_DIR}"
+
+module use /appl/local/csc/modulefiles
+module load tensorflow/2.16
+source "${VENV}/bin/activate"
+cd "${REPO_DIR}"
+
+echo "Repository: ${REPO_DIR}"
+echo "Run dir: ${RUN_DIR}"
+echo "CPUs: ${SLURM_CPUS_PER_TASK}"
+python3 -c "import cma; print('cma:', cma.__version__)"
+python3 -c "import hmsc, pyhmsc; print('hmsc-hpc import: ok')"
+
+export PYTHONPATH="${REPO_DIR}:${PYTHONPATH:-}"
+export RUN_DIR="${RUN_DIR}"
+export N_WORKERS="${SLURM_CPUS_PER_TASK}"
+export RESUME="${RESUME:-0}"
+
+python3 examples/run_lie_jump_cmaes_training.py
