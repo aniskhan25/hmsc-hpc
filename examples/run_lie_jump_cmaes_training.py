@@ -40,6 +40,12 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+# Running as `python3 examples/run_lie_jump_cmaes_training.py` sets
+# sys.path[0] to examples/, not the repo root -- PYTHONPATH alone was
+# not reliably sufficient (confirmed on LUMI). Make the script
+# self-sufficient regardless of invocation style or external env.
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 N_SITES = int(os.environ.get("N_SITES", 60))
 N_SPECIES = int(os.environ.get("N_SPECIES", 15))
