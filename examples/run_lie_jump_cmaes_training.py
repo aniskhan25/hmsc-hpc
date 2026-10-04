@@ -41,11 +41,16 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Running as `python3 examples/run_lie_jump_cmaes_training.py` sets
-# sys.path[0] to examples/, not the repo root -- PYTHONPATH alone was
-# not reliably sufficient (confirmed on LUMI). Make the script
-# self-sufficient regardless of invocation style or external env.
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# sys.path[0] to examples/, not the repo root. On LUMI there is ALSO a
+# stale `pyhmsc` pip-installed in the venv's site-packages (lacking this
+# repo's pyhmsc/neural/ submodule) that sys.path otherwise resolves
+# first -- a simple "insert if not present" fix is not enough, because
+# PYTHONPATH can already place REPO_ROOT in sys.path *after*
+# site-packages (confirmed via debug printout on LUMI). Force REPO_ROOT
+# to position 0 unconditionally, removing any other occurrence first.
+_repo_root_str = str(REPO_ROOT)
+sys.path = [p for p in sys.path if p != _repo_root_str]
+sys.path.insert(0, _repo_root_str)
 
 N_SITES = int(os.environ.get("N_SITES", 60))
 N_SPECIES = int(os.environ.get("N_SPECIES", 15))
