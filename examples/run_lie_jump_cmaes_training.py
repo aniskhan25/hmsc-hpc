@@ -69,6 +69,9 @@ RESUME = os.environ.get("RESUME", "0") == "1"
 _COMPILE_SCRIPT = f"""
 import sys
 from pathlib import Path
+_repo_root = {str(REPO_ROOT)!r}
+sys.path = [p for p in sys.path if p != _repo_root]
+sys.path.insert(0, _repo_root)
 import numpy as np
 from pyhmsc import HmscModel
 from pyhmsc.neural.simulator import simulate_spatial_latent_effect_dataset
