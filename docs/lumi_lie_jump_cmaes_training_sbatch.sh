@@ -6,19 +6,26 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=256
 #SBATCH --mem=200G
-#SBATCH --time=06:00:00
+#SBATCH --time=23:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
 
 set -euo pipefail
 
 # CMA-ES training run for the "Compatibility-Gated Lie-Jump" policy.
-# Sized in docs/compat_gated_lie_jump_cmaes_training_run_sizing_2026-10-03.md
-# (re-sized for LUMI: ~2.3-3.3h wall-clock estimate for the full
-# 60-generation budget on one 256-CPU node, ~1% of the project's
-# remaining core-hour allocation). This is a CPU-only workload
-# (classical Gibbs updaters + scipy sparse solves, no GPU benefit) --
-# uses the `small` partition, not `small-g`.
+# Sized in docs/compat_gated_lie_jump_cmaes_training_run_sizing_2026-10-03.md.
+# A live smoke test on LUMI (40/10/3 scale, 400 train sweeps, pop=12,
+# N_eval=8, 32 workers) measured ~62-63s/generation -- scaling to full
+# production scale (60/15/3, 4000 train sweeps, pop=16, N_eval=25, 256
+# workers: ~2.25x per-sweep cost from problem size, 10x more sweeps,
+# 2 waves instead of 1) gives a revised estimate of roughly 15-16 hours
+# for the full 60-generation budget, not the original ~2.3-3.3h guess
+# (LUMI's per-core clock is slower than a modern laptop's, only
+# partially offset by far greater parallelism). Still a tiny fraction
+# of the project's remaining core-hour budget. Checkpointed every
+# generation and resumable (RESUME=1) if the time limit is hit anyway.
+# CPU-only workload (classical Gibbs updaters + scipy sparse solves, no
+# GPU benefit) -- uses the `small` partition, not `small-g`.
 #
 # Submit from the hmsc-hpc repository root:
 #
