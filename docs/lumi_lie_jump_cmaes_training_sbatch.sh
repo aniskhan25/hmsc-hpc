@@ -1,11 +1,11 @@
 #!/bin/bash -l
 #SBATCH --job-name=lie-jump-cmaes
 #SBATCH --account=project_462000131
-#SBATCH --partition=small
+#SBATCH --partition=largemem
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=128
-#SBATCH --mem=200G
+#SBATCH --mem=1000G
 #SBATCH --time=23:00:00
 #SBATCH --output=output/%x-%j.out
 #SBATCH --error=output/%x-%j.err
@@ -25,7 +25,18 @@ set -euo pipefail
 # of the project's remaining core-hour budget. Checkpointed every
 # generation and resumable (RESUME=1) if the time limit is hit anyway.
 # CPU-only workload (classical Gibbs updaters + scipy sparse solves, no
-# GPU benefit) -- uses the `small` partition, not `small-g`.
+# GPU benefit).
+#
+# Uses the `largemem` partition (4-8TB/node), not `small`. A first
+# attempt on `small` (--mem=200G) was OOM-killed ~11 minutes in, right
+# after burn-in precompute finished and the first generation's 256
+# worker processes started: each is a FULL, independent TensorFlow
+# runtime (workers call load_native_params/import TF themselves inside
+# _worker_init, which runs AFTER fork, so none of that gets shared via
+# copy-on-write) -- 256 separate TF process baselines easily exceeds
+# what a 200GB/224GB `small`-partition node can hold. `largemem` nodes
+# have 4-8TB, comfortably covering this regardless of TF's per-process
+# overhead.
 #
 # Submit from the hmsc-hpc repository root:
 #
