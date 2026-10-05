@@ -7,6 +7,7 @@ from hmsc.updaters.updateBetaLambda import updateBetaLambda
 from hmsc.updaters.updateBetaEta import updateBetaEta
 from hmsc.updaters.updateBetaSel import updateBetaSel
 from hmsc.updaters.updateLambdaPriors import updateLambdaPriors
+from hmsc.updaters.updateLieJump import updateLieJump
 from hmsc.updaters.updateNf import updateNf
 from hmsc.updaters.updateGammaV import updateGammaV
 from hmsc.updaters.updateRhoInd import updateRhoInd
@@ -45,6 +46,7 @@ class GibbsSampler(tf.Module):
         verbose=1,
         hmc_leapfrog_steps=10,
         hmc_thin=10,
+        lie_jump_thin=0,
         flag_update_beta_eta=True,
         truncated_normal_library="tf",
         flag_save_eta=True,
@@ -199,7 +201,11 @@ class GibbsSampler(tf.Module):
               tf.print("Eta", [tf.reduce_sum(tf.cast(tfm.is_nan(par), tf.int32)) for par in params["Eta"]])
             
             params["AlphaInd"] = updateAlpha(params, self.rLHyperparams, dtype)
-            
+
+            if lie_jump_thin > 0:
+              if n % lie_jump_thin == 0:
+                params["Eta"], params["Lambda"] = updateLieJump(params, self.modelDims, self.rLHyperparams, n, dtype=dtype)
+
             # if z_marginalize_iter_flag == False:
             params["sigma"] = updateSigma(
                 params,

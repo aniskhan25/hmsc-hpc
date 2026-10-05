@@ -71,6 +71,34 @@ def has_random_slopes(rLHyperparams):
     return any(int(params.get("xDim", 0)) > 0 for params in rLHyperparams)
 
 
+def validate_lie_jump_supported_params(rLHyperparams):
+    """Fail early (eagerly, before tracing) if Lie-Jump is requested but no
+    random level in the model is eligible for it, or an eligible level has
+    an nfMin that would allow nf==0 (which the scaling arm's cycling
+    schedule, floormod(n, nf), cannot handle). Eligible levels are silently
+    skipped (not an error) if the move is simply not applicable to them --
+    this only fires if the feature as a whole would be a silent no-op, or
+    would hit an otherwise-unguarded zero-factor edge case.
+    """
+    eligible = [
+        idx for idx, params in enumerate(rLHyperparams)
+        if float(params.get("sDim", 0)) > 0
+        and params.get("spatialMethod") == "Full"
+        and int(params.get("xDim", 0)) == 0
+    ]
+    if not eligible:
+        raise ValueError(
+            "lie_jump_thin > 0 was requested but no random level is eligible "
+            "(requires sDim>0, spatialMethod=='Full', xDim==0); it would be a silent no-op"
+        )
+    bad_nfmin = [idx for idx in eligible if int(rLHyperparams[idx].get("nfMin", 1)) < 1]
+    if bad_nfmin:
+        raise ValueError(
+            "lie_jump_thin > 0 requires nfMin >= 1 on every eligible random level; "
+            f"levels {bad_nfmin} have nfMin < 1"
+        )
+
+
 def run_gibbs_sampler(
     num_samples,
     sample_thining,
@@ -82,6 +110,7 @@ def run_gibbs_sampler(
     rng_seed=0,
     hmc_leapfrog_steps=10,
     hmc_thin=10,
+    lie_jump_thin=0,
     flag_update_beta_eta=True,
     truncated_normal_library="tf",
     flag_save_eta=True,
@@ -99,6 +128,8 @@ def run_gibbs_sampler(
     ) = load_params(init_obj_file_path, dtype)
     if os.path.splitext(init_obj_file_path)[1].lower() == ".json":
         validate_sampler_supported_params(rLHyperparams)
+    if lie_jump_thin > 0:
+        validate_lie_jump_supported_params(rLHyperparams)
     if has_random_slopes(rLHyperparams):
         if hmc_thin > 0:
             raise NotImplementedError("HMC updates are not enabled for native random-slope models")
@@ -130,6 +161,7 @@ def run_gibbs_sampler(
         verbose=verbose,
         hmc_leapfrog_steps=hmc_leapfrog_steps,
         hmc_thin=hmc_thin,
+        lie_jump_thin=lie_jump_thin,
         flag_update_beta_eta=flag_update_beta_eta,
         truncated_normal_library=truncated_normal_library,
         flag_save_eta=flag_save_eta,
@@ -158,6 +190,7 @@ def run_gibbs_sampler(
                 verbose=verbose,
                 hmc_leapfrog_steps=hmc_leapfrog_steps,
                 hmc_thin=hmc_thin,
+                lie_jump_thin=lie_jump_thin,
                 flag_update_beta_eta=flag_update_beta_eta,
                 truncated_normal_library=truncated_normal_library,
                 flag_save_eta=flag_save_eta,
@@ -282,6 +315,13 @@ if __name__ == "__main__":
         help="number of iterations between HMC conditional updater calls, zero will disable HMC",
     )
     argParser.add_argument(
+        "--liejump",
+        type=int,
+        default=0,
+        help="number of iterations between Lie-Jump composite-move calls, zero will disable it "
+             "(only applies to random levels with sDim>0, spatialMethod=='Full', xDim==0)",
+    )
+    argParser.add_argument(
         "--updbe",
         type=int,
         default=0,
@@ -349,6 +389,7 @@ if __name__ == "__main__":
         rng_seed=args.rngseed,
         hmc_leapfrog_steps=args.hmcleapfrog,
         hmc_thin=args.hmcthin,
+        lie_jump_thin=args.liejump,
         flag_update_beta_eta=bool(args.updbe),
         truncated_normal_library=args.tnlib,
         flag_save_eta=bool(args.fse),
