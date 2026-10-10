@@ -54,6 +54,9 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_repo_root_str = str(REPO_ROOT)
+sys.path = [p for p in sys.path if p != _repo_root_str]
+sys.path.insert(0, _repo_root_str)
 
 N_SITES = 60
 N_SPECIES = 15
@@ -66,6 +69,9 @@ SEED_BASE = 99500501
 
 _COMPILE_SCRIPT = f"""
 import sys
+_repo_root = {str(REPO_ROOT)!r}
+sys.path = [p for p in sys.path if p != _repo_root]
+sys.path.insert(0, _repo_root)
 from pathlib import Path
 import numpy as np
 from pyhmsc import HmscModel
@@ -95,6 +101,9 @@ _RUN_SCRIPT = f"""
 import json
 import time
 import sys
+_repo_root = {str(REPO_ROOT)!r}
+sys.path = [p for p in sys.path if p != _repo_root]
+sys.path.insert(0, _repo_root)
 from pathlib import Path
 import numpy as np
 import tensorflow as tf
