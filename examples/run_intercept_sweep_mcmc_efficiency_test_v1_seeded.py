@@ -264,8 +264,18 @@ def main() -> None:
         return mean, ci_lo, ci_hi
 
     def correctness_check(name, extract_fn):
-        base_means, base_mcses = [], []
-        move_means = []
+        """Two-sample check: both branches are independent finite-replicate
+        estimates of the SAME true posterior mean (if the move is exact),
+        so the tolerance must combine BOTH branches' sampling uncertainty,
+        not just the baseline's. The original formula here used only
+        `pooled_base_mcse`, silently ignoring the move branch's own MCSE
+        -- an underestimate of the true uncertainty in the difference,
+        which biases the check toward OVER-flagging false violations, not
+        missing real ones. Fixed to use the standard two-sample combined
+        SE: sqrt(se_base^2 + se_move^2), at the same 1.96x (95%) multiplier
+        used elsewhere in this script for the ratio CIs (was inconsistently
+        2x/"2 MCSE" before)."""
+        base_means, move_means = [], []
         for r in replicate_results:
             base = extract_fn(np.array(r["beta0_a"]), np.array(r["eta_a"]))
             move = extract_fn(np.array(r["beta0_b"]), np.array(r["eta_b"]))
@@ -274,19 +284,27 @@ def main() -> None:
         base_means = np.array(base_means)
         move_means = np.array(move_means)
         pooled_base_mean = base_means.mean()
-        pooled_base_mcse = base_means.std(ddof=1) / np.sqrt(len(base_means))
         pooled_move_mean = move_means.mean()
+        base_mcse = base_means.std(ddof=1) / np.sqrt(len(base_means))
+        move_mcse = move_means.std(ddof=1) / np.sqrt(len(move_means))
+        combined_se = np.sqrt(base_mcse ** 2 + move_mcse ** 2)
         diff = abs(pooled_move_mean - pooled_base_mean)
-        tolerance = 2 * pooled_base_mcse
+        tolerance = 1.96 * combined_se
         ok = diff <= tolerance
-        print(f"{name}: pooled base mean={pooled_base_mean:.4f} move mean={pooled_move_mean:.4f} "
-              f"|diff|={diff:.4f} tolerance(2x MCSE)={tolerance:.4f} -> {'OK' if ok else 'VIOLATION'}")
-        return ok
+        print(f"{name}: pooled base mean={pooled_base_mean:.4f} (mcse={base_mcse:.4f}) "
+              f"move mean={pooled_move_mean:.4f} (mcse={move_mcse:.4f}) "
+              f"|diff|={diff:.4f} tolerance(1.96x combined SE)={tolerance:.4f} -> {'OK' if ok else 'VIOLATION'}")
+        return ok, base_means.tolist(), move_means.tolist()
 
     print("\n=== CORRECTNESS CHECK (pooled posterior mean, move vs baseline) ===")
-    correctness_ok = correctness_check("Beta[0,:] mean", lambda b, e: b)
+    raw_correctness_data = {}
+    ok, base_raw, move_raw = correctness_check("Beta[0,:] mean", lambda b, e: b)
+    correctness_ok = ok
+    raw_correctness_data["Beta[0,:] mean"] = {"base_means": base_raw, "move_means": move_raw}
     for h in range(N_FACTORS):
-        correctness_ok &= correctness_check(f"Eta[:,{h}] mean", lambda b, e, h=h: e[:, h])
+        ok, base_raw, move_raw = correctness_check(f"Eta[:,{h}] mean", lambda b, e, h=h: e[:, h])
+        correctness_ok &= ok
+        raw_correctness_data[f"Eta[:,{h}] mean"] = {"base_means": base_raw, "move_means": move_raw}
 
     print("\n=== PRODUCTION-SCALE B/A ESS/sec RESULT (N=10 replicates, properly seeded) ===")
     summary = {}
@@ -311,6 +329,10 @@ def main() -> None:
         print("CI excludes 1.0x on the REGRESSION side -- does NOT hold up at production scale, investigate.")
     else:
         print("CI includes 1.0x for Beta[0,:] -- inconclusive at this replicate count.")
+
+    out_raw_path = REPO_ROOT / "examples" / "intercept_sweep_fullscale_raw_correctness_data.json"
+    out_raw_path.write_text(json.dumps(raw_correctness_data, indent=2))
+    print(f"\nRaw per-replicate correctness data written to {out_raw_path}")
 
 
 if __name__ == "__main__":
