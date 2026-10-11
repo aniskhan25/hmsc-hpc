@@ -6,6 +6,7 @@ from hmsc.updaters.updateAlpha import updateAlpha
 from hmsc.updaters.updateBetaLambda import updateBetaLambda
 from hmsc.updaters.updateBetaEta import updateBetaEta
 from hmsc.updaters.updateBetaSel import updateBetaSel
+from hmsc.updaters.updateInterceptSweep import updateInterceptSweep
 from hmsc.updaters.updateLambdaPriors import updateLambdaPriors
 from hmsc.updaters.updateLieJump import updateLieJump
 from hmsc.updaters.updateNf import updateNf
@@ -47,6 +48,7 @@ class GibbsSampler(tf.Module):
         hmc_leapfrog_steps=10,
         hmc_thin=10,
         lie_jump_thin=0,
+        intercept_sweep_thin=0,
         flag_update_beta_eta=True,
         truncated_normal_library="tf",
         flag_save_eta=True,
@@ -205,6 +207,10 @@ class GibbsSampler(tf.Module):
             if lie_jump_thin > 0:
               if n % lie_jump_thin == 0:
                 params["Eta"], params["Lambda"] = updateLieJump(params, self.modelDims, self.rLHyperparams, n, dtype=dtype)
+
+            if intercept_sweep_thin > 0:
+              if n % intercept_sweep_thin == 0:
+                params["Eta"], params["Beta"] = updateInterceptSweep(params, self.modelData, self.rLHyperparams, dtype=dtype)
 
             # if z_marginalize_iter_flag == False:
             params["sigma"] = updateSigma(

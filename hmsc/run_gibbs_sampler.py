@@ -99,6 +99,47 @@ def validate_lie_jump_supported_params(rLHyperparams):
         )
 
 
+def validate_intercept_sweep_supported_params(rLHyperparams, modelDims, initParList):
+    """Fail early (eagerly, before tracing) if Intercept-Sweep is requested
+    but no random level in the model is eligible, the model uses BetaSel
+    covariate selection (ncsel>0 -- the intercept covariate group could be
+    masked out for some species, silently breaking the move's invariance
+    with no error or NaN; this has never been validated and is rejected
+    outright rather than partially supported), or X's column 0 is not a
+    genuine all-ones intercept column (the move's whole derivation depends
+    on this; some x_formula strings, e.g. ending in "- 1" or "+ 0", legally
+    compile intercept-free models).
+    """
+    eligible = [
+        idx for idx, params in enumerate(rLHyperparams)
+        if float(params.get("sDim", 0)) > 0
+        and params.get("spatialMethod") == "Full"
+        and int(params.get("xDim", 0)) == 0
+    ]
+    if not eligible:
+        raise ValueError(
+            "intercept_sweep_thin > 0 was requested but no random level is eligible "
+            "(requires sDim>0, spatialMethod=='Full', xDim==0); it would be a silent no-op"
+        )
+    if int(modelDims.get("ncsel", 0)) > 0:
+        raise ValueError(
+            "intercept_sweep_thin > 0 is not supported for models with BetaSel covariate "
+            "selection (ncsel>0) -- the intercept covariate group could be masked for some "
+            "species, silently breaking the move's invariance; this has not been validated"
+        )
+    Xeff0 = np.asarray(initParList[0]["Xeff"])
+    if Xeff0.ndim != 2:
+        raise ValueError(
+            "intercept_sweep_thin > 0 requires a 2-D Xeff (no per-species design matrix); "
+            f"got ndim={Xeff0.ndim}"
+        )
+    if not np.allclose(Xeff0[:, 0], 1.0):
+        raise ValueError(
+            "intercept_sweep_thin > 0 requires X's column 0 to be a genuine all-ones "
+            "intercept column -- this model's x_formula appears to omit the intercept"
+        )
+
+
 def run_gibbs_sampler(
     num_samples,
     sample_thining,
@@ -111,6 +152,7 @@ def run_gibbs_sampler(
     hmc_leapfrog_steps=10,
     hmc_thin=10,
     lie_jump_thin=0,
+    intercept_sweep_thin=0,
     flag_update_beta_eta=True,
     truncated_normal_library="tf",
     flag_save_eta=True,
@@ -130,6 +172,8 @@ def run_gibbs_sampler(
         validate_sampler_supported_params(rLHyperparams)
     if lie_jump_thin > 0:
         validate_lie_jump_supported_params(rLHyperparams)
+    if intercept_sweep_thin > 0:
+        validate_intercept_sweep_supported_params(rLHyperparams, modelDims, initParList)
     if has_random_slopes(rLHyperparams):
         if hmc_thin > 0:
             raise NotImplementedError("HMC updates are not enabled for native random-slope models")
@@ -162,6 +206,7 @@ def run_gibbs_sampler(
         hmc_leapfrog_steps=hmc_leapfrog_steps,
         hmc_thin=hmc_thin,
         lie_jump_thin=lie_jump_thin,
+        intercept_sweep_thin=intercept_sweep_thin,
         flag_update_beta_eta=flag_update_beta_eta,
         truncated_normal_library=truncated_normal_library,
         flag_save_eta=flag_save_eta,
@@ -191,6 +236,7 @@ def run_gibbs_sampler(
                 hmc_leapfrog_steps=hmc_leapfrog_steps,
                 hmc_thin=hmc_thin,
                 lie_jump_thin=lie_jump_thin,
+                intercept_sweep_thin=intercept_sweep_thin,
                 flag_update_beta_eta=flag_update_beta_eta,
                 truncated_normal_library=truncated_normal_library,
                 flag_save_eta=flag_save_eta,
@@ -322,6 +368,14 @@ if __name__ == "__main__":
              "(only applies to random levels with sDim>0, spatialMethod=='Full', xDim==0)",
     )
     argParser.add_argument(
+        "--interceptsweep",
+        type=int,
+        default=0,
+        help="number of iterations between Intercept-Sweep Gibbs move calls, zero will disable it "
+             "(only applies to random levels with sDim>0, spatialMethod=='Full', xDim==0; "
+             "requires ncsel==0 and a genuine all-ones intercept column in X)",
+    )
+    argParser.add_argument(
         "--updbe",
         type=int,
         default=0,
@@ -390,6 +444,7 @@ if __name__ == "__main__":
         hmc_leapfrog_steps=args.hmcleapfrog,
         hmc_thin=args.hmcthin,
         lie_jump_thin=args.liejump,
+        intercept_sweep_thin=args.interceptsweep,
         flag_update_beta_eta=bool(args.updbe),
         truncated_normal_library=args.tnlib,
         flag_save_eta=bool(args.fse),
