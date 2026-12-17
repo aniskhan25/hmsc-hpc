@@ -11,3 +11,4 @@ hmsc.egg-info/
 .spyproject/
 /output/
 /run_*/
+/runs/
